@@ -5,6 +5,9 @@ A really simple serial terminal for Windows and Linux, written in V with
 
 - It finds the USB serial ports. With one plugged in, it opens it at once; with several,
   it shows a list to pick from, which follows what you plug in and unplug.
+- The next time, it opens the terminals you had open, beside each other as they were and with
+  the same settings. One whose device is missing waits for it. When none of the devices is
+  there but others are, it starts as the first time.
 - **+** (or Ctrl+Shift+T) opens another terminal in a new tab: pick its port and go.
 - Terminals can be beside each other: drag a tab to the left or right side of the window, or
   press the button next to **+** (or Ctrl+Shift+D). Drag it back to the other tabs to undo
@@ -34,7 +37,7 @@ A really simple serial terminal for Windows and Linux, written in V with
 Ports can also be named on the command line, each with a baud rate if you like:
 `serial_terminal COM5 COM7 9600`.
 
-The settings are in `%AppData%\serial-terminal\settings.json` on Windows and
+The settings, and what was open, are in `%AppData%\serial-terminal\settings.json` on Windows and
 `~/.config/serial-terminal/settings.json` on Linux. Any baud rate the port supports can be
 set there, if it is not in the list.
 
@@ -68,7 +71,7 @@ On Windows V's module path is `%USERPROFILE%\.vmodules`. The other commands are 
 Windows, with MinGW-w64 gcc:
 
 ```sh
-v -prod -cc gcc -d ui_custom_rendering -subsystem windows -o serial_terminal.exe .
+v -prod -cc gcc -d ui_custom_rendering -subsystem windows -icon icon.ico -o serial_terminal.exe .
 ```
 
 Linux (`xclip` or `wl-clipboard` is needed for copy and paste, and your user has to be

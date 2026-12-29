@@ -3,7 +3,7 @@ module main
 import json2
 import os
 
-// settings.v keeps the settings of every port that was used, in one JSON file.
+// settings.v keeps the settings of every port that was used, and what was open, in one JSON file.
 
 // PortSettings has the usual settings of a USB serial port as its defaults.
 struct PortSettings {
@@ -17,10 +17,21 @@ mut:
 	echo      bool // show what is typed, for devices that do not send it back
 }
 
+// SavedPane is a pane with the ports that are open in its tabs.
+struct SavedPane {
+mut:
+	share  f64 = 1
+	active int
+	ports  []PortInfo
+}
+
 struct Config {
 mut:
 	width  int = 960
 	height int = 620
+	// panes is what was open the last time, and focus the pane that was in use.
+	panes []SavedPane
+	focus int
 	// last is what a port that was never used before starts with.
 	last  PortSettings
 	ports map[string]PortSettings
@@ -113,6 +124,19 @@ fn load_config(path string) Config {
 	for key, settings in config.ports {
 		config.ports[key] = settings.valid()
 	}
+	mut panes := []SavedPane{}
+	for pane in config.panes {
+		ports := pane.ports.filter(it.path != '')
+		if ports.len > 0 {
+			panes << SavedPane{
+				share:  if pane.share > 0 { pane.share } else { 1 }
+				active: iclamp(pane.active, 0, ports.len - 1)
+				ports:  ports
+			}
+		}
+	}
+	config.panes = panes
+	config.focus = iclamp(config.focus, 0, imax(panes.len - 1, 0))
 	config.width = iclamp(config.width, min_width, 8000)
 	config.height = iclamp(config.height, min_height, 8000)
 	return config
@@ -137,5 +161,13 @@ fn remember_port(path string, key string, settings PortSettings) ! {
 	mut config := load_config(path)
 	config.ports[key] = settings
 	config.last = settings
+	save_config(path, config)!
+}
+
+// remember_panes saves what is open.
+fn remember_panes(path string, panes []SavedPane, focus int) ! {
+	mut config := load_config(path)
+	config.panes = panes
+	config.focus = focus
 	save_config(path, config)!
 }

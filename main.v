@@ -3,6 +3,7 @@ module main
 import gg
 import math
 import os
+import os.filelock
 import time
 import ui
 
@@ -12,7 +13,8 @@ $if windows && !ui_custom_rendering ? {
 
 const usage = 'usage: serial_terminal [port [baud rate]] ...
 
-Without arguments it opens the USB serial port, or shows the list when there are several.
+Without arguments it opens what was open the last time. When none of that is there, it opens
+the USB serial port, or shows the list when there are several.
 
 examples:
   serial_terminal COM5
@@ -60,6 +62,9 @@ mut:
 	last_click i64
 	last_pos   Pos
 	requests   []Request
+	// first is true for the first window of the program. The others neither open nor save what
+	// was open the last time: the ports are already in use by the first one.
+	first bool
 }
 
 fn main() {
@@ -68,12 +73,15 @@ fn main() {
 		exit(if err.msg() == '' { 0 } else { 1 })
 	}
 	file := config_path()
+	os.mkdir_all(os.dir(file)) or {}
+	mut running := filelock.new(os.join_path(os.dir(file), 'running'))
 	mut app := &App{
 		config:   load_config(file)
 		file:     file
 		requests: requests
 		ports:    list_ports()
 		panes:    [&Pane{}]
+		first:    running.try_acquire()
 	}
 	app.new_tab()
 	ui.on_window_ready(fn [mut app] (_ voidptr) {
@@ -93,6 +101,7 @@ fn main() {
 		sample_count: 4
 		refresh:      .manual
 	}, app.build, app.event)
+	running.release()
 }
 
 fn parse_args(args []string) ![]Request {
@@ -133,6 +142,7 @@ fn parse_args(args []string) ![]Request {
 
 // start runs once, when there is a window.
 fn (mut app App) start() {
+	set_window_icon()
 	if app.requests.len > 0 {
 		for i, request in app.requests {
 			if i > 0 {
@@ -140,7 +150,7 @@ fn (mut app App) start() {
 			}
 			app.open(request.port, request.baud)
 		}
-	} else {
+	} else if app.first && !app.restore() {
 		// With one USB port there is nothing to choose.
 		usb := app.ports.filter(it.usb)
 		if usb.len == 1 {
@@ -150,11 +160,15 @@ fn (mut app App) start() {
 	spawn app.watch_ports(ui.ui_dispatcher(), app.ports.clone())
 }
 
+fn C.sapp_wake()
+
 // watch_ports notices devices being plugged in and unplugged.
 fn (mut app App) watch_ports(window ui.UiDispatcher, first []PortInfo) {
 	mut known := first.clone()
 	for {
-		time.sleep(700 * time.millisecond)
+		time.sleep(500 * time.millisecond)
+		// Under X11 a window where nothing happens does not notice that it was closed.
+		C.sapp_wake()
 		ports := list_ports()
 		if ports == known {
 			continue
@@ -174,6 +188,7 @@ fn (mut app App) watch_ports(window ui.UiDispatcher, first []PortInfo) {
 }
 
 fn (mut app App) stop() {
+	app.remember_panes()
 	for mut tab in app.all_tabs() {
 		if !isnil(tab.session) {
 			tab.session.close()
@@ -245,6 +260,78 @@ fn (mut app App) change(mut session Session, settings PortSettings) {
 	app.remember(session.port_now(), settings)
 }
 
+// restore opens what was open the last time, and returns false when it did not. When none of
+// those devices is plugged in but others are, they are what the user wants now.
+fn (mut app App) restore() bool {
+	saved := app.config.panes
+	if saved.len == 0 {
+		return false
+	}
+	here := app.ports.map(it.key())
+	if app.ports.any(it.usb) && !saved.any(it.ports.any(it.key() in here)) {
+		return false
+	}
+	app.panes = []&Pane{}
+	for pane in saved {
+		mut tabs := []&Tab{}
+		for port in pane.ports {
+			// The device can have another port name by now.
+			i := here.index(port.key())
+			tabs << &Tab{
+				id:      app.next_id
+				session: start_session(if i < 0 { port } else { app.ports[i] },
+					app.config.settings_for(port.key()), ui.request_refresh)
+			}
+			app.next_id++
+		}
+		app.panes << &Pane{
+			tabs:   tabs
+			active: pane.active
+			share:  pane.share
+		}
+	}
+	app.focus = app.config.focus
+	return true
+}
+
+// remember_panes saves what is open, if that changed.
+fn (mut app App) remember_panes() {
+	if !app.first {
+		return
+	}
+	mut panes := []SavedPane{}
+	mut focus := 0
+	for i, pane in app.panes {
+		mut saved := SavedPane{
+			share: pane.share
+		}
+		for j, tab in pane.tabs {
+			if j == pane.active {
+				saved.active = imax(saved.ports.len - if isnil(tab.session) { 1 } else { 0 }, 0)
+			}
+			if !isnil(tab.session) {
+				mut session := tab.session
+				saved.ports << session.port_now()
+			}
+		}
+		if i == app.focus {
+			focus = panes.len
+		}
+		if saved.ports.len > 0 {
+			panes << saved
+		}
+	}
+	focus = imin(focus, imax(panes.len - 1, 0))
+	if panes == app.config.panes && focus == app.config.focus {
+		return
+	}
+	app.config.panes = panes
+	app.config.focus = focus
+	remember_panes(app.file, panes, focus) or {
+		app.notice = 'The open terminals could not be saved: ${err}'
+	}
+}
+
 // event receives the clicks on the controls. Their names are in view.v: most have the id of
 // their tab at the end, and `port` has it before the port.
 fn (mut app App) event(name string) {
@@ -256,8 +343,12 @@ fn (mut app App) event(name string) {
 			'line' { app.resize_panes(id, pointer.x) }
 			else {}
 		}
+		if pointer.phase == 'up' {
+			app.remember_panes()
+		}
 		return
 	}
+	defer { app.remember_panes() }
 	id := name.all_after(':').int()
 	action := name.all_before(':')
 	if action in ['new', 'split'] {
@@ -393,11 +484,13 @@ fn (mut app App) key(e ui.KeyEvent) {
 		}
 		if e.shift && e.code == .w {
 			app.close_tab(tab.id)
+			app.remember_panes()
 			ui.consume_key()
 			return
 		}
 		if e.shift && e.code == .d {
 			app.split_pane()
+			app.remember_panes()
 			ui.consume_key()
 			return
 		}

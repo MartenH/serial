@@ -79,7 +79,7 @@ jobs:
       - name: Build
         run: |
           '${{ steps.dirs.outputs.v }}/v' -prod -cc gcc -d ui_custom_rendering \
-            -subsystem windows -o serial_terminal.exe .
+            -subsystem windows -icon icon.ico -o serial_terminal.exe .
           ls -l serial_terminal.exe
 
       - name: Check that it needs no DLL from MSYS2

@@ -1,5 +1,6 @@
 module main
 
+import os
 import math
 
 // window_with has a pane for every list of tab ids, in a window with room for three panes.
@@ -113,4 +114,52 @@ fn test_widths() {
 	app.resize_panes(0, 1290)
 	app.place_panes(1300, 600)
 	assert math.abs(app.panes[1].frame.width - min_pane) < 1
+}
+
+fn test_remember_panes() {
+	dir := os.join_path(os.temp_dir(), 'serial_terminal_panes_${os.getpid()}')
+	defer { os.rmdir_all(dir) or {} }
+	mut app := &App{
+		file:  os.join_path(dir, 'settings.json')
+		first: true
+	}
+	terminal := fn (id int, name string) &Tab {
+		return &Tab{
+			id:      id
+			session: &Session{
+				port: PortInfo{
+					path: name
+					name: name
+				}
+			}
+		}
+	}
+	// The tabs without a port, 2 and 4, are not saved.
+	app.panes = [
+		&Pane{
+			tabs: [&Tab{ id: 4 }]
+		},
+		&Pane{
+			tabs:   [terminal(1, 'COM1'), &Tab{ id: 2 }, terminal(3, 'COM3')]
+			active: 2
+			share:  3
+		},
+	]
+	app.focus = 1
+	app.remember_panes()
+	config := load_config(app.file)
+	assert config.panes.len == 1
+	assert config.panes[0].ports.map(it.name) == ['COM1', 'COM3']
+	assert config.panes[0].active == 1
+	assert config.panes[0].share == 3
+	assert config.focus == 0
+	// Another window leaves that alone.
+	app.first = false
+	app.panes = [&Pane{}]
+	app.focus = 0
+	app.remember_panes()
+	assert load_config(app.file).panes.len == 1
+	app.first = true
+	app.remember_panes()
+	assert load_config(app.file).panes.len == 0
 }
