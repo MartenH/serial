@@ -1,6 +1,11 @@
-Draws text sharply. gg gives every letter half a pixel too little of its image on each
-side, so that it is stretched and blurred on the screen. Without the change everything
-works, only with worse text. Apply it in the folder of V: git apply gg-text.patch
+Draws text sharply and in the middle of its place. Without it everything works, only with
+worse text. Apply it in the folder of V: git apply gg-text.patch
+
+- gg gives every letter half a pixel too little of its image on each side, so that it is
+  stretched and blurred on the screen.
+- The height of a line is taken from the typographic metrics of the font, also when the font
+  says not to (USE_TYPO_METRICS is off, as in Segoe UI). Text is 2 to 3 pixels too high then.
+
 Not in V as of 2026-12-29; when it is, this file can go.
 
 diff --git a/vlib/gg/text_rendering.c.v b/vlib/gg/text_rendering.c.v
@@ -22,3 +27,18 @@ index e8e1b220c7..5a6b96f216 100644
  		verts << x0
  		verts << y0
  		verts << x1
+diff --git a/vlib/text/font/face.v b/vlib/text/font/face.v
+index d80595e3c4..3d6ca1539f 100644
+--- a/vlib/text/font/face.v
++++ b/vlib/text/font/face.v
+@@ -352,7 +352,9 @@ pub fn (mut f Face) read_os2() {
+ 	f.win_ascent = f64(r.u16_at(rec.offset + 74))
+ 	f.win_descent = f64(r.u16_at(rec.offset + 76))
+ 	// sTypoAscender/Descender of 0 mean "unset" in older OS/2 revisions.
+-	f.has_typo = f.typo_ascender != 0 || f.typo_descender != 0
++	// Without the USE_TYPO_METRICS bit of fsSelection, hhea is what the font means.
++	f.has_typo = (f.typo_ascender != 0 || f.typo_descender != 0)
++		&& r.u16_at(rec.offset + 62) & 0x80 != 0
+ 	if version >= 2 {
+ 		f.x_height = f64(r.i16_at(rec.offset + 86))
+ 		f.cap_height = f64(r.i16_at(rec.offset + 88))

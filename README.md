@@ -6,6 +6,9 @@ A really simple serial terminal for Windows and Linux, written in V with
 - It finds the USB serial ports. With one plugged in, it opens it at once; with several,
   it shows a list to pick from, which follows what you plug in and unplug.
 - **+** (or Ctrl+Shift+T) opens another terminal in a new tab: pick its port and go.
+- Terminals can be beside each other: drag a tab to the left or right side of the window, or
+  press the button next to **+** (or Ctrl+Shift+D). Drag it back to the other tabs to undo
+  that. The line between two terminals can be dragged too.
 - The settings of every port are saved and used the next time, also when the device comes
   back as another COM port (that takes a device with a USB serial number). A new port
   starts with the settings you used last, at first 115200 8N1.
@@ -24,6 +27,7 @@ A really simple serial terminal for Windows and Linux, written in V with
 | Right mouse button | copies the selected text, or pastes |
 | Mouse wheel, Shift+Page Up/Down, Shift+Home/End | the history |
 | Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Tab | new tab, close tab, next tab |
+| Ctrl+Shift+D | put the tab beside the others |
 
 Ports can also be named on the command line, each with a baud rate if you like:
 `serial_terminal COM5 COM7 9600`.
@@ -50,7 +54,8 @@ git clone https://github.com/vlang/ui ~/.vmodules/ui
 git -C ~/.vmodules/ui checkout ff934e46656379ee41b37729865597fbbf00c8fe
 ```
 
-V draws text a little blurred. `gg-text.patch` corrects that; it goes in the folder of V:
+V draws text a little blurred and too high. `gg-text.patch` corrects that; it goes in the
+folder of V:
 
 ```sh
 git -C <folder of V> apply "$PWD/gg-text.patch"
