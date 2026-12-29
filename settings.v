@@ -1,0 +1,114 @@
+module main
+
+import json2
+import os
+
+// settings.v keeps the settings of every port that was used, in one JSON file.
+
+// PortSettings has the usual settings of a USB serial port as its defaults.
+struct PortSettings {
+mut:
+	baud      int    = 115200
+	data_bits int    = 8
+	parity    string = 'N' // N, E or O
+	stop_bits int    = 1
+	flow      string = 'none' // none, rtscts or xonxoff
+	enter     string = 'cr'   // what the Enter key sends: cr, lf or crlf
+	echo      bool // show what is typed, for devices that do not send it back
+}
+
+struct Config {
+mut:
+	width  int = 960
+	height int = 620
+	// last is what a port that was never used before starts with.
+	last  PortSettings
+	ports map[string]PortSettings
+}
+
+const baud_rates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600,
+	1000000, 1500000, 2000000, 3000000]
+const frames = ['8N1', '8E1', '8O1', '8N2', '7E1', '7O1', '7N1', '7N2']
+const flow_ids = ['none', 'rtscts', 'xonxoff']
+const flow_titles = ['No flow control', 'RTS/CTS', 'XON/XOFF']
+const enter_ids = ['cr', 'lf', 'crlf']
+const enter_titles = ['Enter: CR', 'Enter: LF', 'Enter: CR LF']
+
+fn (s PortSettings) frame() string {
+	return '${s.data_bits}${s.parity}${s.stop_bits}'
+}
+
+fn (mut s PortSettings) set_frame(frame string) {
+	if frame in frames {
+		s.data_bits = int(frame[0] - `0`)
+		s.parity = frame[1..2]
+		s.stop_bits = int(frame[2] - `0`)
+	}
+}
+
+fn (s PortSettings) enter_bytes() []u8 {
+	return match s.enter {
+		'lf' { [u8(`\n`)] }
+		'crlf' { [u8(`\r`), `\n`] }
+		else { [u8(`\r`)] }
+	}
+}
+
+// valid replaces what the program cannot use: the file may have been edited by hand.
+fn (s PortSettings) valid() PortSettings {
+	ok := PortSettings{}
+	return PortSettings{
+		baud:      if s.baud > 0 { s.baud } else { ok.baud }
+		data_bits: if s.data_bits in [5, 6, 7, 8] { s.data_bits } else { ok.data_bits }
+		parity:    if s.parity in ['N', 'E', 'O'] { s.parity } else { ok.parity }
+		stop_bits: if s.stop_bits in [1, 2] { s.stop_bits } else { ok.stop_bits }
+		flow:      if s.flow in flow_ids { s.flow } else { ok.flow }
+		enter:     if s.enter in enter_ids { s.enter } else { ok.enter }
+		echo:      s.echo
+	}
+}
+
+fn config_path() string {
+	dir := os.config_dir() or { os.home_dir() }
+	return os.join_path(dir, 'serial-terminal', 'settings.json')
+}
+
+// load_config never fails: without a readable file, everything has its default.
+fn load_config(path string) Config {
+	text := os.read_file(path) or { return Config{} }
+	mut config := json2.decode[Config](text) or {
+		eprintln('${path}: ${err}')
+		// Keep what is there: the next change of a setting writes a new file.
+		os.cp(path, path + '.broken') or {}
+		return Config{}
+	}
+	config.last = config.last.valid()
+	for key, settings in config.ports {
+		config.ports[key] = settings.valid()
+	}
+	config.width = iclamp(config.width, min_width, 8000)
+	config.height = iclamp(config.height, min_height, 8000)
+	return config
+}
+
+fn (c Config) settings_for(key string) PortSettings {
+	return c.ports[key] or { c.last }
+}
+
+// save_config writes the file anew and then moves it into place, so that it is never
+// half written.
+fn save_config(path string, config Config) ! {
+	os.mkdir_all(os.dir(path))!
+	temp := '${path}.${os.getpid()}'
+	os.write_file(temp, json2.encode(config, prettify: true))!
+	os.mv(temp, path)!
+}
+
+// remember_port saves the settings of one port. It reads the file again first, because
+// another window may have saved the settings of another port.
+fn remember_port(path string, key string, settings PortSettings) ! {
+	mut config := load_config(path)
+	config.ports[key] = settings
+	config.last = settings
+	save_config(path, config)!
+}
