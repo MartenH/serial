@@ -280,7 +280,7 @@ fn (app &App) build_terminal(mut pane Pane, frame ui.Rect, focused bool) ui.Elem
 	mut session := tab.session
 	session.lock.lock()
 	defer { session.lock.unlock() }
-	toolbar := build_toolbar(tab.id, frame.width, session)
+	toolbar := build_toolbar(tab, frame.width, session)
 	top := toolbar.frame.height
 	pad := 6.0
 	area := ui.rect(pane.frame.x + pad, frame.y + top + pad, frame.width - 2 * pad - 8,
@@ -322,14 +322,15 @@ fn (mut r Row) next(width f64) ui.Rect {
 
 const control_height = 28.0
 
-fn build_toolbar(id int, width f64, session &Session) ui.Element {
+// build_toolbar shows the baud rate. The other settings are the same for nearly every device:
+// they are behind the button next to it, which has another color when they are not.
+fn build_toolbar(tab &Tab, width f64, session &Session) ui.Element {
+	id := tab.id
 	settings := session.settings
 	mut rates := baud_rates.map(it.str())
 	if settings.baud.str() !in rates {
 		rates << settings.baud.str()
 	}
-	flow := flow_titles[imax(flow_ids.index(settings.flow), 0)]
-	enter := enter_titles[imax(enter_ids.index(settings.enter), 0)]
 	connect := if session.link == .disconnected { 'Connect' } else { 'Disconnect' }
 	white := outlined(0xffffff)
 	mut row := Row{
@@ -337,12 +338,33 @@ fn build_toolbar(id int, width f64, session &Session) ui.Element {
 		first: width - 188
 	}
 	mut parts := []ui.Element{}
+	parts << ui.label('', 'Baud', row.next(44), text_normal)
 	parts << dropdown('baud:${id}', settings.baud.str(), rates, row.next(112), 'Baud rate')
-	parts << dropdown('frame:${id}', settings.frame(), frames, row.next(84), 'Data bits, parity, stop bits')
-	parts << dropdown('flow:${id}', flow, flow_titles, row.next(164), '')
-	parts << dropdown('enter:${id}', enter, enter_titles, row.next(138), '')
-	parts << ui.with_tooltip(ui.checkbox('echo:${id}', 'Echo', settings.echo, row.next(68), text_normal),
-		'Show what you type, for devices that do not send it back')
+	unusual := settings.unusual()
+	parts << ui.with_tooltip(ui.button('more:${id}', if tab.more { '−' } else { '+' }, row.next(control_height),
+		white, ui.TextStyle{
+			color: if tab.more || unusual.len == 0 { color_text } else { color_accent }
+			size:  16
+			align: .center
+		}), if tab.more {
+		'Hide these settings'
+	} else {
+		'More settings: ' + [settings.frame(), settings.flow_title(), settings.enter_title()].join(', ') +
+			if settings.echo { ', Echo' } else { '' }
+	})
+	if tab.more {
+		parts << dropdown('frame:${id}', settings.frame(), frames, row.next(76), 'Data bits, parity, stop bits')
+		parts << dropdown('flow:${id}', settings.flow_title(), flow_titles, row.next(164), '')
+		parts << dropdown('enter:${id}', settings.enter_title(), enter_titles, row.next(138), '')
+		parts << ui.with_tooltip(ui.checkbox('echo:${id}', 'Echo', settings.echo, row.next(64), text_normal),
+			'Show what you type, for devices that do not send it back')
+	} else if unusual.len > 0 && row.first - row.x > 40 {
+		parts << ui.label('', unusual.join('   '), ui.rect(row.x + 4, row.y, row.first - row.x - 4,
+			control_height), ui.TextStyle{
+			...text_small
+			color: color_accent
+		})
+	}
 	parts << ui.button('clear:${id}', 'Clear', ui.rect(width - 182, 8, 64, control_height), white,
 		text_centered)
 	parts << ui.button('connect:${id}', connect, ui.rect(width - 112, 8, 104, control_height), white,

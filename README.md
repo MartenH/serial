@@ -9,6 +9,8 @@ A really simple serial terminal for Windows and Linux, written in V with
 - Terminals can be beside each other: drag a tab to the left or right side of the window, or
   press the button next to **+** (or Ctrl+Shift+D). Drag it back to the other tabs to undo
   that. The line between two terminals can be dragged too.
+- The toolbar has the baud rate, and **+** next to it shows the other settings: data bits,
+  parity and stop bits, flow control, what Enter sends, and echo.
 - The settings of every port are saved and used the next time, also when the device comes
   back as another COM port (that takes a device with a USB serial number). A new port
   starts with the settings you used last, at first 115200 8N1.

@@ -46,6 +46,33 @@ fn (mut s PortSettings) set_frame(frame string) {
 	}
 }
 
+// unusual lists the settings, other than the baud rate, that are not the usual ones.
+fn (s PortSettings) unusual() []string {
+	usual := PortSettings{}
+	mut out := []string{}
+	if s.frame() != usual.frame() {
+		out << s.frame()
+	}
+	if s.flow != usual.flow {
+		out << s.flow_title()
+	}
+	if s.enter != usual.enter {
+		out << s.enter_title()
+	}
+	if s.echo {
+		out << 'Echo'
+	}
+	return out
+}
+
+fn (s PortSettings) flow_title() string {
+	return flow_titles[imax(flow_ids.index(s.flow), 0)]
+}
+
+fn (s PortSettings) enter_title() string {
+	return enter_titles[imax(enter_ids.index(s.enter), 0)]
+}
+
 fn (s PortSettings) enter_bytes() []u8 {
 	return match s.enter {
 		'lf' { [u8(`\n`)] }

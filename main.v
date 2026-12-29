@@ -32,7 +32,7 @@ mut:
 	head      Pos
 	selected  bool
 	selecting bool
-	problem   string
+	more      bool // the toolbar shows all settings, not only the baud rate
 }
 
 struct Request {
@@ -316,6 +316,9 @@ fn (mut app App) event(name string) {
 		'echo' {
 			settings.echo = !settings.echo
 			app.change(mut session, settings)
+		}
+		'more' {
+			tab.more = !tab.more
 		}
 		'clear' {
 			session.lock.lock()

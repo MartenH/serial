@@ -44,3 +44,15 @@ fn test_hand_edited_file() {
 	assert load_config(test_file) == Config{}
 	assert os.read_file(test_file + '.broken')! == 'not json'
 }
+
+fn test_unusual_settings() {
+	mut settings := PortSettings{
+		baud: 9600
+	}
+	assert settings.unusual() == []
+	settings.set_frame('7E1')
+	settings.flow = 'rtscts'
+	settings.enter = 'lf'
+	settings.echo = true
+	assert settings.unusual() == ['7E1', 'RTS/CTS', 'Enter: LF', 'Echo']
+}
