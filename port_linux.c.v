@@ -137,5 +137,7 @@ fn (p Port) write(data []u8) !int {
 }
 
 fn (p Port) close() {
+	// The port stays locked while anything else has it open, also for this program.
+	C.ioctl(p.fd, u64(C.TIOCNXCL), unsafe { nil })
 	C.close(p.fd)
 }
