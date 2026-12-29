@@ -24,7 +24,7 @@ fn set_window_icon() {
 				height: icon.height
 				pixels: sapp.Range{
 					ptr:  icon.pixels.data
-					size: usize(icon.pixels.len)
+					size: uint(icon.pixels.len)
 				}
 			}
 		}
