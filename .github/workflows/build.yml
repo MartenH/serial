@@ -65,6 +65,9 @@ jobs:
           path: ${{ steps.dirs.outputs.v }}
           key: v-windows-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
 
+      - name: Patch V, see gg-text.patch
+        run: git -C '${{ steps.dirs.outputs.v }}' apply "$(cygpath -m "$PWD")/gg-text.patch"
+
       - name: Get vlang/ui
         run: |
           git clone -q https://github.com/vlang/ui '${{ steps.dirs.outputs.ui }}'
@@ -152,6 +155,9 @@ jobs:
         with:
           path: ~/vlang
           key: v-linux-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
+
+      - name: Patch V, see gg-text.patch
+        run: git -C ~/vlang apply "$PWD/gg-text.patch"
 
       - name: Get vlang/ui
         run: |

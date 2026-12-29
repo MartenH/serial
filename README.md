@@ -50,6 +50,12 @@ git clone https://github.com/vlang/ui ~/.vmodules/ui
 git -C ~/.vmodules/ui checkout ff934e46656379ee41b37729865597fbbf00c8fe
 ```
 
+V draws text a little blurred. `gg-text.patch` corrects that; it goes in the folder of V:
+
+```sh
+git -C <folder of V> apply "$PWD/gg-text.patch"
+```
+
 On Windows V's module path is `%USERPROFILE%\.vmodules`. The other commands are for the folder of this repository.
 
 Windows, with MinGW-w64 gcc:
