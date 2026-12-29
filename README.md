@@ -32,6 +32,13 @@ The settings are in `%AppData%\serial-terminal\settings.json` on Windows and
 `~/.config/serial-terminal/settings.json` on Linux. Any baud rate the port supports can be
 set there, if it is not in the list.
 
+## Download
+
+GitHub builds every change to `main` for Windows and Linux. Open the newest run under
+[Build](https://github.com/MartenH/serial/actions/workflows/build.yml) and take
+`serial_terminal.exe` from its artifacts (you have to be signed in to GitHub, and it keeps
+them for 90 days).
+
 ## Build
 
 vlang/ui changes daily, so use the version this was made with, and V 0.5.3 from
