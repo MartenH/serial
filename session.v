@@ -20,6 +20,7 @@ struct Session {
 mut:
 	lock     &sync.Mutex = sync.new_mutex()
 	port     PortInfo
+	home     PortInfo // the port when it was open the last time
 	settings PortSettings
 	link     Link = .connecting
 	problem  string // why the port cannot be opened
@@ -37,6 +38,7 @@ mut:
 fn start_session(port PortInfo, settings PortSettings, changed fn ()) &Session {
 	mut s := &Session{
 		port:     port
+		home:     port
 		settings: settings
 		vt:       new_vt(80, 24)
 		changed:  changed
@@ -71,6 +73,7 @@ fn (mut s Session) run() {
 		if s.link != .disconnected {
 			s.link = .connected
 		}
+		s.home = port
 		s.problem = ''
 		s.present = true
 		s.outgoing = []u8{}
@@ -111,15 +114,10 @@ fn (mut s Session) failed(problem string) {
 // find_again looks for the device under another port name, which it may have got when it
 // was plugged in again.
 fn (mut s Session) find_again() {
-	key := s.port.key()
-	for port in list_ports() {
-		if port.key() == key {
-			s.lock.lock()
-			s.port = port
-			s.lock.unlock()
-			return
-		}
-	}
+	port := ports_now([s.home], list_ports())[0]
+	s.lock.lock()
+	s.port = port
+	s.lock.unlock()
 }
 
 // talk moves the bytes in both directions until the user disconnects (it returns) or the

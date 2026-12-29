@@ -271,16 +271,20 @@ fn (mut app App) restore() bool {
 	if app.ports.any(it.usb) && !saved.any(it.ports.any(it.key() in here)) {
 		return false
 	}
+	mut ports := []PortInfo{}
+	for pane in saved {
+		ports << pane.ports
+	}
+	ports = ports_now(ports, app.ports)
 	app.panes = []&Pane{}
 	for pane in saved {
 		mut tabs := []&Tab{}
-		for port in pane.ports {
-			// The device can have another port name by now.
-			i := here.index(port.key())
+		for _ in pane.ports {
+			port := ports.first()
+			ports.delete(0)
 			tabs << &Tab{
 				id:      app.next_id
-				session: start_session(if i < 0 { port } else { app.ports[i] },
-					app.config.settings_for(port.key()), ui.request_refresh)
+				session: start_session(port, app.config.settings_for(port.key()), ui.request_refresh)
 			}
 			app.next_id++
 		}
