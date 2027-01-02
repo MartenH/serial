@@ -55,8 +55,12 @@ mut:
 	file       string
 	notice     string
 	cell_w     f64 // the width of a character
-	font_size  f64 = 14
+	theme      Theme
+	menu       Menu
+	panel_open bool // the settings of the program
+	panel      ui.Rect
 	wheel      f64
+	zoom       bool // Ctrl is down while the wheel turns
 	mouse_x    f64
 	mouse_y    f64
 	last_click i64
@@ -83,6 +87,7 @@ fn main() {
 		panes:    [&Pane{}]
 		first:    running.try_acquire()
 	}
+	app.theme = theme_of(app.config.theme)
 	app.new_tab()
 	ui.on_window_ready(fn [mut app] (_ voidptr) {
 		app.start()
@@ -143,6 +148,7 @@ fn parse_args(args []string) ![]Request {
 // start runs once, when there is a window.
 fn (mut app App) start() {
 	set_window_icon()
+	set_title_bar(app.theme.dark)
 	if app.requests.len > 0 {
 		for i, request in app.requests {
 			if i > 0 {
@@ -345,6 +351,11 @@ fn (mut app App) event(name string) {
 			'terminal' { app.select_text(id, pointer.phase, pointer.x, pointer.y) }
 			'tab' { app.drag_tab(id, pointer.phase, pointer.x, pointer.y) }
 			'line' { app.resize_panes(id, pointer.x) }
+			'pick' {
+				if pointer.phase == 'enter' && !app.menu.by_key {
+					app.menu.chosen = id
+				}
+			}
 			else {}
 		}
 		if pointer.phase == 'up' {
@@ -365,6 +376,32 @@ fn (mut app App) event(name string) {
 			}
 		}
 		return
+	}
+	size := app.config.font_size
+	match action {
+		'pick' {
+			app.pick(id)
+			return
+		}
+		'theme', 'baud', 'frame', 'flow', 'enter' {
+			app.menu = Menu{
+				id: if app.menu.id == name { '' } else { name }
+			}
+			return
+		}
+		'settings' {
+			app.panel_open = !app.panel_open
+			return
+		}
+		'smaller' {
+			app.look(app.config.theme, size - 1)
+			return
+		}
+		'larger' {
+			app.look(app.config.theme, size + 1)
+			return
+		}
+		else {}
 	}
 	pane, index := app.find(id)
 	if pane < 0 {
@@ -392,22 +429,6 @@ fn (mut app App) event(name string) {
 	mut session := tab.session
 	mut settings := session.settings
 	match action {
-		'baud' {
-			settings.baud = ui.text(name).int()
-			app.change(mut session, settings)
-		}
-		'frame' {
-			settings.set_frame(ui.text(name))
-			app.change(mut session, settings)
-		}
-		'flow' {
-			settings.flow = flow_ids[imax(flow_titles.index(ui.text(name)), 0)]
-			app.change(mut session, settings)
-		}
-		'enter' {
-			settings.enter = enter_ids[imax(enter_titles.index(ui.text(name)), 0)]
-			app.change(mut session, settings)
-		}
 		'echo' {
 			settings.echo = !settings.echo
 			app.change(mut session, settings)
@@ -442,9 +463,16 @@ fn (mut app App) filter_event(e &gg.Event) bool {
 	if e.typ == .mouse_scroll {
 		app.mouse_x = e.mouse_x
 		app.mouse_y = e.mouse_y
+		app.zoom = e.modifiers & u32(gg.Modifier.ctrl) != 0
+	}
+	if e.typ in [.mouse_move, .mouse_scroll] {
+		app.menu.by_key = false
 	}
 	if e.typ != .char {
 		return false
+	}
+	if app.menu.id != '' {
+		return true
 	}
 	ctrl := e.modifiers & u32(gg.Modifier.ctrl) != 0
 	alt := e.modifiers & u32(gg.Modifier.alt) != 0
@@ -469,6 +497,16 @@ fn (mut app App) type_text(data []u8) {
 fn (mut app App) key(e ui.KeyEvent) {
 	if app.drag.moving && e.code == .escape {
 		app.drag = Drag{}
+		ui.consume_key()
+		return
+	}
+	if app.menu.id != '' {
+		app.menu_key(e.code)
+		ui.consume_key()
+		return
+	}
+	if app.panel_open && e.code == .escape {
+		app.panel_open = false
 		ui.consume_key()
 		return
 	}
@@ -657,7 +695,7 @@ fn (app &App) rows(pane &Pane) int {
 // line_h is the height of a line of text. When Windows scales the window, by 150 % say, it
 // is a whole number of pixels too, or the lines would be unevenly apart.
 fn (app &App) line_h() f64 {
-	height := math.ceil(app.font_size * 1.3)
+	height := math.ceil(app.config.font_size * 1.3)
 	scale := ui.scale()
 	for more in 0 .. 4 {
 		pixels := (height + more) * scale
@@ -684,6 +722,17 @@ fn (app &App) scroll_by(pane &Pane, lines int) {
 }
 
 fn (mut app App) wheel_moved(_ f64, dy f64) {
+	if app.menu.id != '' {
+		return // the list scrolls by itself
+	}
+	if app.zoom {
+		// One notch of a wheel is 4 on Windows and 1 elsewhere.
+		app.wheel += if os.user_os() == 'windows' { dy / 4 } else { dy }
+		steps := int(app.wheel)
+		app.wheel -= steps
+		app.look(app.config.theme, app.config.font_size + steps)
+		return
+	}
 	app.wheel += dy * 3
 	lines := int(app.wheel)
 	app.wheel -= lines
@@ -699,6 +748,19 @@ fn (mut app App) wheel_moved(_ f64, dy f64) {
 fn (mut app App) mouse_button(button int, down bool, x f64, y f64) {
 	if !down {
 		return
+	}
+	if app.menu.id != '' {
+		if inside(app.menu.list, x, y) || inside(app.menu.frame, x, y) {
+			return
+		}
+		app.menu = Menu{}
+	}
+	if app.panel_open {
+		// The button above the panel closes it by itself.
+		if inside(app.panel, x, y) || (y < tabs_height && x > app.width - 36) {
+			return
+		}
+		app.panel_open = false
 	}
 	for i, pane in app.panes {
 		if inside(pane.frame, x, y) {

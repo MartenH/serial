@@ -14,6 +14,8 @@ A really simple serial terminal for Windows and Linux, written in V with
   that. The line between two terminals can be dragged too.
 - The toolbar has the baud rate, and **+** next to it shows the other settings: data bits,
   parity and stop bits, flow control, what Enter sends, and echo.
+- The gear at the right has the font size (also Ctrl and the mouse wheel) and the theme:
+  light, dark, or light with a dark terminal.
 - The settings of every port are saved and used the next time, also when the device comes
   back as another COM port (that takes a device with a USB serial number). A new port
   starts with the settings you used last, at first 115200 8N1.
@@ -30,6 +32,7 @@ A really simple serial terminal for Windows and Linux, written in V with
 | Ctrl+letter | the control character; Ctrl+C copies instead while text is selected |
 | Ctrl+Shift+C, Ctrl+V, Shift+Insert | copy, paste, paste |
 | Right mouse button | copies the selected text, or pastes |
+| Ctrl+mouse wheel | the font size |
 | Mouse wheel, Shift+Page Up/Down, Shift+Home/End | the history |
 | Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Tab | new tab, close tab, next tab |
 | Ctrl+Shift+D | put the tab beside the others |

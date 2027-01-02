@@ -10,8 +10,8 @@ const max_history = 10_000
 // remaining lines is paid once per step rather than once per line.
 const history_slack = 1000
 
-const palette = [u32(0x4b5261), 0xe5616b, 0x8fc379, 0xe2b86b, 0x5fa8f0, 0xc77ddb, 0x54b7c2, 0xc9ced8,
-	0x6b7280, 0xff7b86, 0xa9dc93, 0xf5cf86, 0x7fbcff, 0xdb97ee, 0x71d0db, 0xffffff]!
+// numbered marks one of the 16 colors that the theme defines: the rest of the color is its number.
+const numbered = u32(0x0100_0000)
 
 struct Style {
 mut:
@@ -731,22 +731,22 @@ fn (mut t Vt) set_style() {
 				t.cur.style.inverse = false
 			}
 			30...37 {
-				t.cur.style.fg = palette[p - 30]
+				t.cur.style.fg = numbered | u32(p - 30)
 			}
 			39 {
 				t.cur.style.fg = default_color
 			}
 			40...47 {
-				t.cur.style.bg = palette[p - 40]
+				t.cur.style.bg = numbered | u32(p - 40)
 			}
 			49 {
 				t.cur.style.bg = default_color
 			}
 			90...97 {
-				t.cur.style.fg = palette[p - 90 + 8]
+				t.cur.style.fg = numbered | u32(p - 90 + 8)
 			}
 			100...107 {
-				t.cur.style.bg = palette[p - 100 + 8]
+				t.cur.style.bg = numbered | u32(p - 100 + 8)
 			}
 			38, 48 {
 				color, used := extended_color(t.params[i + 1..])
@@ -771,7 +771,7 @@ fn extended_color(params []int) (u32, int) {
 	if params.len >= 2 && params[0] == 5 {
 		index := iclamp(params[1], 0, 255)
 		if index < 16 {
-			return palette[index], 2
+			return numbered | u32(index), 2
 		}
 		if index >= 232 {
 			level := u32(8 + (index - 232) * 10)

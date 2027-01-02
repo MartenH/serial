@@ -27,8 +27,10 @@ mut:
 
 struct Config {
 mut:
-	width  int = 960
-	height int = 620
+	width     int    = 960
+	height    int    = 620
+	theme     string = 'mixed' // light, dark or mixed: light with a dark terminal
+	font_size int    = 14    // of the text in the terminals
 	// panes is what was open the last time, and focus the pane that was in use.
 	panes []SavedPane
 	focus int
@@ -137,6 +139,10 @@ fn load_config(path string) Config {
 	}
 	config.panes = panes
 	config.focus = iclamp(config.focus, 0, imax(panes.len - 1, 0))
+	if config.theme !in theme_ids {
+		config.theme = Config{}.theme
+	}
+	config.font_size = iclamp(config.font_size, min_font, max_font)
 	config.width = iclamp(config.width, min_width, 8000)
 	config.height = iclamp(config.height, min_height, 8000)
 	return config
@@ -169,5 +175,13 @@ fn remember_panes(path string, panes []SavedPane, focus int) ! {
 	mut config := load_config(path)
 	config.panes = panes
 	config.focus = focus
+	save_config(path, config)!
+}
+
+// remember_look saves the theme and the size of the text.
+fn remember_look(path string, theme string, font_size int) ! {
+	mut config := load_config(path)
+	config.theme = theme
+	config.font_size = font_size
 	save_config(path, config)!
 }

@@ -11,20 +11,6 @@ const min_height = 300
 const tabs_height = 36.0
 const status_height = 26.0
 
-const color_page = u32(0xf3f5f8)
-const color_tabs = u32(0xe2e6ec)
-const color_line = u32(0xcfd6df)
-const color_text = u32(0x1f2733)
-const color_muted = u32(0x667085)
-const color_accent = u32(0x2563eb)
-const color_good = u32(0x22a35a)
-const color_wait = u32(0xe09f1f)
-const color_off = u32(0x98a2b3)
-
-const color_terminal = u32(0x14171c)
-const color_terminal_text = u32(0xd6dbe4)
-const color_selection = u32(0x2f4b7c)
-
 const mono_regular = mono_font('consola.ttf')
 const mono_bold = mono_font('consolab.ttf')
 
@@ -40,36 +26,10 @@ fn mono_font(file string) string {
 	return 'Roboto Mono'
 }
 
-const text_normal = ui.TextStyle{
-	color: color_text
-	size:  13
-}
-const text_small = ui.TextStyle{
-	color: color_muted
-	size:  12
-}
-const text_centered = ui.TextStyle{
-	color: color_text
-	size:  13
-	align: .center
-}
-
 fn box(bg u32, radius f64) ui.BoxStyle {
 	return ui.BoxStyle{
 		bg:     bg
 		radius: radius
-	}
-}
-
-fn outlined(bg u32) ui.BoxStyle {
-	return ui.BoxStyle{
-		bg:            bg
-		radius:        5
-		border_color:  color_line
-		border_left:   1
-		border_top:    1
-		border_right:  1
-		border_bottom: 1
 	}
 }
 
@@ -79,6 +39,7 @@ fn (mut app App) build() ui.Element {
 		app.config.width = int(window.width)
 		app.config.height = int(window.height)
 	}
+	app.menu.shown = false
 	app.cell_w = ui.measure_text_width('0'.repeat(100), app.terminal_font()) / 100
 	app.place_panes(window.width, window.height)
 	mut parts := []ui.Element{}
@@ -91,26 +52,30 @@ fn (mut app App) build() ui.Element {
 		} else {
 			app.build_terminal(mut pane, below, i == app.focus)
 		}
-		parts << ui.view('pane:${tab.id}', pane.frame, box(color_page, 0), [
-			app.build_tabs(pane, i),
+		parts << ui.view('pane:${tab.id}', pane.frame, box(app.theme.page, 0), [
+			app.build_tabs(pane, i, i == app.panes.len - 1),
 			content,
 		])
 		if i > 0 {
 			parts << ui.draggable_view_with_cursor('line:${i - 1}', ui.rect(pane.frame.x - pane_gap,
-				0, pane_gap, window.height), box(color_line, 0), ui.cursor_resize_ew, [])
+				0, pane_gap, window.height), box(app.theme.line, 0), ui.cursor_resize_ew, [])
 		}
 	}
 	if app.drag.moving {
 		parts << app.build_drag()
 	}
-	return ui.screen(color_page, parts)
+	if app.panel_open {
+		parts << app.build_panel(window)
+	}
+	parts << app.build_menu(window)
+	return ui.screen(app.theme.page, parts)
 }
 
 fn (app &App) terminal_font() ui.TextStyle {
 	return ui.TextStyle{
-		size:        app.font_size
+		size:        app.config.font_size
 		font_family: mono_regular
-		color:       color_terminal_text
+		color:       app.theme.screen.text
 	}
 }
 
@@ -133,9 +98,9 @@ fn (app &App) build_drag() []ui.Element {
 			ui.rect(frame.x, frame.y + tabs_height, frame.width, frame.height - tabs_height)
 		}
 		parts << ui.view('', place, ui.BoxStyle{
-			bg:            color_accent
+			bg:            app.theme.accent
 			opacity:       if tabs { 1.0 } else { 0.25 }
-			border_color:  color_accent
+			border_color:  app.theme.accent
 			border_left:   1
 			border_top:    1
 			border_right:  1
@@ -144,8 +109,8 @@ fn (app &App) build_drag() []ui.Element {
 	}
 	for tab in app.all_tabs() {
 		if tab.id == app.drag.id {
-			parts << ui.view('', ui.rect(app.drag.x + 10, app.drag.y + 10, 180, 28), outlined(0xffffff), [
-				ui.label('', tab_title(tab), ui.rect(10, 0, 160, 28), text_normal),
+			parts << ui.view('', ui.rect(app.drag.x + 10, app.drag.y + 10, 180, 28), app.theme.outlined(), [
+				ui.label('', tab_title(tab), ui.rect(10, 0, 160, 28), app.theme.normal()),
 			])
 		}
 	}
@@ -160,7 +125,7 @@ fn tab_title(tab &Tab) string {
 	return session.port_now().title()
 }
 
-fn (app &App) build_tabs(pane &Pane, number int) ui.Element {
+fn (app &App) build_tabs(pane &Pane, number int, last bool) ui.Element {
 	mut parts := []ui.Element{}
 	width := tab_width(pane.frame.width, pane.tabs.len)
 	mut x := tab_margin
@@ -168,26 +133,26 @@ fn (app &App) build_tabs(pane &Pane, number int) ui.Element {
 		active := i == pane.active
 		mut on_tab := [
 			ui.label('', tab_title(tab), ui.rect(24, 0, width - 52, 30), ui.TextStyle{
-				color: if active { color_text } else { color_muted }
+				color: if active { app.theme.text } else { app.theme.muted }
 				size:  13
 			}),
 			ui.button('close:${tab.id}', '×', ui.rect(width - 28, 3, 20, 20), ui.BoxStyle{
 				transparent: true
-			}, ui.TextStyle{ color: color_muted, size: 16, align: .center }),
+			}, ui.TextStyle{ color: app.theme.muted, size: 16, align: .center }),
 		]
 		if !isnil(tab.session) {
 			mut session := tab.session
 			session.lock.lock()
-			dot := link_color(session.link)
+			dot := app.theme.link(session.link)
 			session.lock.unlock()
 			on_tab << ui.view('', ui.rect(11, 11, 8, 8), box(dot, 4), [])
 		}
 		if active && number == app.focus && app.panes.len > 1 {
 			// What is typed goes here.
-			on_tab << ui.view('', ui.rect(5, 0, width - 14, 2), box(color_accent, 1), [])
+			on_tab << ui.view('', ui.rect(5, 0, width - 14, 2), box(app.theme.accent, 1), [])
 		}
 		parts << ui.draggable_view('tab:${tab.id}', ui.rect(x, 6, width - 4, 30), ui.BoxStyle{
-			bg:          color_page
+			bg:          app.theme.page
 			radius:      5
 			// Only the active tab looks attached to what is below.
 			transparent: !active
@@ -198,13 +163,13 @@ fn (app &App) build_tabs(pane &Pane, number int) ui.Element {
 		transparent: true
 	}
 	parts << ui.with_tooltip(ui.button('new:${number}', '+', ui.rect(x, 4, 28, 28), clear, ui.TextStyle{
-		color: color_text
+		color: app.theme.text
 		size:  20
 		align: .center
 	}), 'New terminal (Ctrl+Shift+T)')
 	if app.has_room(app.panes.len + 1) {
 		stroke := ui.ShapeStyle{
-			stroke:       color_text
+			stroke:       app.theme.text
 			stroke_width: 1.5
 		}
 		parts << ui.with_tooltip(ui.button_view('split:${number}', ui.rect(x + 30, 6, 28, 28),
@@ -217,16 +182,12 @@ fn (app &App) build_tabs(pane &Pane, number int) ui.Element {
 					false), stroke),
 			]), 'Side by side (Ctrl+Shift+D), or drag a tab to the side')
 	}
-	return ui.view('tabs:${number}', ui.rect(0, 0, pane.frame.width, tabs_height), box(color_tabs, 0),
-		parts)
-}
-
-fn link_color(link Link) u32 {
-	return match link {
-		.connected { color_good }
-		.connecting, .waiting { color_wait }
-		.disconnected { color_off }
+	if last {
+		parts << ui.with_tooltip(ui.button_view('settings:0', ui.rect(pane.frame.width - 34, 6, 28, 28),
+			clear, gear(ui.rect(5, 5, 18, 18), app.theme.text)), 'Font size and theme')
 	}
+	return ui.view('tabs:${number}', ui.rect(0, 0, pane.frame.width, tabs_height), box(app.theme.tabs, 0),
+		parts)
 }
 
 fn (app &App) build_ports(tab &Tab, frame ui.Rect) ui.Element {
@@ -235,12 +196,12 @@ fn (app &App) build_ports(tab &Tab, frame ui.Rect) ui.Element {
 	mut parts := []ui.Element{}
 	title := if app.ports.len == 0 { 'No serial port found' } else { 'Select a port' }
 	parts << ui.label('', title, ui.rect(x, 20, width, 40), ui.TextStyle{
-		color: color_text
+		color: app.theme.text
 		size:  20
 		bold:  true
 	})
 	parts << ui.label('', 'Plug in a USB device and it shows up here.', ui.rect(x, 58, width, 22),
-		text_small)
+		app.theme.small())
 	mut rows := []ui.Element{}
 	row_height := 62.0
 	for i, port in app.ports {
@@ -255,32 +216,36 @@ fn (app &App) build_ports(tab &Tab, frame ui.Rect) ui.Element {
 			''
 		}
 		rows << ui.button_view('port:${tab.id}:${port.path}', ui.rect(0, f64(i) * row_height, width - 14,
-			row_height - 8), outlined(0xffffff), [
-			ui.view('', ui.rect(14, 23, 8, 8), box(if port.usb { color_good } else { color_off }, 4), []),
+			row_height - 8), app.theme.outlined(), [
+			ui.view('', ui.rect(14, 23, 8, 8), box(if port.usb {
+				app.theme.good
+			} else {
+				app.theme.off
+			}, 4), []),
 			ui.label('', port.title(), ui.rect(34, 3, width - 200, 28), ui.TextStyle{
-				color: color_text
+				color: app.theme.text
 				size:  15
 				bold:  true
 			}),
-			ui.label('', port.details(), ui.rect(34, 27, width - 60, 22), text_small),
+			ui.label('', port.details(), ui.rect(34, 27, width - 60, 22), app.theme.small()),
 			ui.label('', hint, ui.rect(width - 164, 3, 136, 28), ui.TextStyle{
-				color: color_muted
+				color: app.theme.muted
 				size:  12
 				align: .right
 			}),
 		])
 	}
-	parts << ui.scroll('ports:${tab.id}', ui.rect(x, 92, width, imax(int(frame.height) - 104, 40)), color_page,
+	parts << ui.scroll('ports:${tab.id}', ui.rect(x, 92, width, imax(int(frame.height) - 104, 40)), app.theme.page,
 		rows)
-	return ui.view('picker:${tab.id}', frame, box(color_page, 0), parts)
+	return ui.view('picker:${tab.id}', frame, box(app.theme.page, 0), parts)
 }
 
-fn (app &App) build_terminal(mut pane Pane, frame ui.Rect, focused bool) ui.Element {
+fn (mut app App) build_terminal(mut pane Pane, frame ui.Rect, focused bool) ui.Element {
 	tab := pane.tabs[pane.active]
 	mut session := tab.session
 	session.lock.lock()
 	defer { session.lock.unlock() }
-	toolbar := build_toolbar(tab, frame.width, session)
+	toolbar := app.build_toolbar(tab, ui.rect(pane.frame.x, frame.y, frame.width, 0), session)
 	top := toolbar.frame.height
 	pad := 6.0
 	area := ui.rect(pane.frame.x + pad, frame.y + top + pad, frame.width - 2 * pad - 8,
@@ -288,14 +253,14 @@ fn (app &App) build_terminal(mut pane Pane, frame ui.Rect, focused bool) ui.Elem
 	pane.area = area
 	session.vt.resize(imax(int(area.width / app.cell_w), 10), app.rows(pane))
 	mut screen := app.build_screen(pane, &session.vt, focused && session.link == .connected)
-	screen << build_scrollbar(tab, &session.vt, ui.rect(area.width + pad + 2, 2, 5,
+	screen << app.build_scrollbar(tab, &session.vt, ui.rect(area.width + pad + 2, 2, 5,
 		area.height + 2 * pad - 4))
-	return ui.view('page:${tab.id}', frame, box(color_page, 0), [
+	return ui.view('page:${tab.id}', frame, box(app.theme.page, 0), [
 		toolbar,
 		app.build_status(ui.rect(0, frame.height - status_height, frame.width, status_height),
 			session, tab, focused),
 		ui.draggable_view_with_cursor('terminal:${tab.id}', ui.rect(0, top, frame.width,
-			frame.height - top - status_height), box(color_terminal, 0), 'ibeam', screen),
+			frame.height - top - status_height), box(app.theme.screen.back, 0), 'ibeam', screen),
 	])
 }
 
@@ -324,26 +289,28 @@ const control_height = 28.0
 
 // build_toolbar shows the baud rate. The other settings are the same for nearly every device:
 // they are behind the button next to it, which has another color when they are not.
-fn build_toolbar(tab &Tab, width f64, session &Session) ui.Element {
+fn (mut app App) build_toolbar(tab &Tab, place ui.Rect, session &Session) ui.Element {
 	id := tab.id
+	width := place.width
 	settings := session.settings
 	mut rates := baud_rates.map(it.str())
 	if settings.baud.str() !in rates {
 		rates << settings.baud.str()
 	}
 	connect := if session.link == .disconnected { 'Connect' } else { 'Disconnect' }
-	white := outlined(0xffffff)
+	look := app.theme.outlined()
 	mut row := Row{
 		width: width
 		first: width - 188
 	}
 	mut parts := []ui.Element{}
-	parts << ui.label('', 'Baud', row.next(44), text_normal)
-	parts << dropdown('baud:${id}', settings.baud.str(), rates, row.next(112), 'Baud rate')
+	parts << ui.label('', 'Baud', row.next(44), app.theme.normal())
+	parts << app.dropdown('baud:${id}', settings.baud.str(), rates, row.next(112), place,
+		'Baud rate')
 	unusual := settings.unusual()
 	parts << ui.with_tooltip(ui.button('more:${id}', if tab.more { '−' } else { '+' }, row.next(control_height),
-		white, ui.TextStyle{
-			color: if tab.more || unusual.len == 0 { color_text } else { color_accent }
+		look, ui.TextStyle{
+			color: if tab.more || unusual.len == 0 { app.theme.text } else { app.theme.accent }
 			size:  16
 			align: .center
 		}), if tab.more {
@@ -353,43 +320,27 @@ fn build_toolbar(tab &Tab, width f64, session &Session) ui.Element {
 			if settings.echo { ', Echo' } else { '' }
 	})
 	if tab.more {
-		parts << dropdown('frame:${id}', settings.frame(), frames, row.next(76), 'Data bits, parity, stop bits')
-		parts << dropdown('flow:${id}', settings.flow_title(), flow_titles, row.next(164), '')
-		parts << dropdown('enter:${id}', settings.enter_title(), enter_titles, row.next(138), '')
-		parts << ui.with_tooltip(ui.checkbox('echo:${id}', 'Echo', settings.echo, row.next(64), text_normal),
+		parts << app.dropdown('frame:${id}', settings.frame(), frames, row.next(76), place,
+			'Data bits, parity, stop bits')
+		parts << app.dropdown('flow:${id}', settings.flow_title(), flow_titles, row.next(164),
+			place, '')
+		parts << app.dropdown('enter:${id}', settings.enter_title(), enter_titles, row.next(138),
+			place, '')
+		parts << app.checkbox('echo:${id}', 'Echo', settings.echo, row.next(64),
 			'Show what you type, for devices that do not send it back')
 	} else if unusual.len > 0 && row.first - row.x > 40 {
 		parts << ui.label('', unusual.join('   '), ui.rect(row.x + 4, row.y, row.first - row.x - 4,
 			control_height), ui.TextStyle{
-			...text_small
-			color: color_accent
+			...app.theme.small()
+			color: app.theme.accent
 		})
 	}
-	parts << ui.button('clear:${id}', 'Clear', ui.rect(width - 182, 8, 64, control_height), white,
-		text_centered)
-	parts << ui.button('connect:${id}', connect, ui.rect(width - 112, 8, 104, control_height), white,
-		text_centered)
-	return ui.view('toolbar:${id}', ui.rect(0, 0, width, row.y + control_height + 8), box(color_page, 0),
+	parts << ui.button('clear:${id}', 'Clear', ui.rect(width - 182, 8, 64, control_height), look,
+		app.theme.centered())
+	parts << ui.button('connect:${id}', connect, ui.rect(width - 112, 8, 104, control_height), look,
+		app.theme.centered())
+	return ui.view('toolbar:${id}', ui.rect(0, 0, width, row.y + control_height + 8), box(app.theme.page, 0),
 		parts)
-}
-
-// dropdown is that of ui with another arrow: the tip of its own one is missing, as it is drawn
-// in two pieces.
-fn dropdown(id string, value string, values []string, frame ui.Rect, tip string) []ui.Element {
-	right := frame.x + frame.width
-	middle := frame.y + frame.height / 2
-	return [
-		ui.with_tooltip(ui.dropdown(id, value, values, frame, outlined(0xffffff), text_normal), tip),
-		ui.view('', ui.rect(right - 26, middle - 8, 20, 16), box(0xffffff, 0), []),
-		ui.shape('', ui.rect(right - 24, middle - 6, 14, 12), ui.path_polyline([
-			ui.path_point(2, 3.5),
-			ui.path_point(7, 8.5),
-			ui.path_point(12, 3.5),
-		], false), ui.ShapeStyle{
-			stroke:       color_text
-			stroke_width: 1.6
-		}),
-	]
 }
 
 fn (app &App) build_status(frame ui.Rect, session &Session, tab &Tab, focused bool) ui.Element {
@@ -405,26 +356,26 @@ fn (app &App) build_status(frame ui.Rect, session &Session, tab &Tab, focused bo
 		}
 	}
 	counts := 'received ${size_text(session.received)}   sent ${size_text(session.sent)}'
-	mut right := frame.width - 12 - ui.measure_text_width(counts, text_small) - 4
+	mut right := frame.width - 12 - ui.measure_text_width(counts, app.theme.small()) - 4
 	mut parts := [
 		ui.label('', counts, ui.rect(right, 0, frame.width - 12 - right, frame.height), ui.TextStyle{
-			...text_small
+			...app.theme.small()
 			align: .right
 		}),
-		ui.view('', ui.rect(12, 9, 8, 8), box(link_color(session.link), 4), []),
+		ui.view('', ui.rect(12, 9, 8, 8), box(app.theme.link(session.link), 4), []),
 	]
 	if tab.top >= 0 {
 		right -= 128
 		parts << ui.button('follow:${tab.id}', 'Back to the end', ui.rect(right, 2, 120, frame.height - 4),
-			outlined(0xffffff), ui.TextStyle{
-				color: color_accent
+			app.theme.outlined(), ui.TextStyle{
+				color: app.theme.accent
 				size:  12
 				align: .center
 			})
 	}
 	parts << ui.label('status:${tab.id}', text, ui.rect(28, 0, imax(int(right) - 40, 10), frame.height),
-		text_small)
-	return ui.view('statusbar:${tab.id}', frame, box(color_page, 0), parts)
+		app.theme.small())
+	return ui.view('statusbar:${tab.id}', frame, box(app.theme.page, 0), parts)
 }
 
 fn size_text(n u64) string {
@@ -462,7 +413,7 @@ fn (app &App) build_screen(pane &Pane, vt &Vt, live bool) []ui.Element {
 			b := if number == to.line { imin(to.col, vt.cols) } else { vt.cols }
 			if b > a {
 				under << ui.view('', ui.rect(left + f64(a) * app.cell_w, y, f64(b - a) * app.cell_w,
-					line_h), box(color_selection, 0), [])
+					line_h), box(app.theme.screen.selection, 0), [])
 			}
 		}
 		n := imin(line.cells.len, vt.cols)
@@ -487,16 +438,9 @@ fn (app &App) build_screen(pane &Pane, vt &Vt, live bool) []ui.Element {
 				text << ch
 				x++
 			}
-			mut fg := if style.fg == default_color { color_terminal_text } else { style.fg }
-			mut bg := if style.bg == default_color { color_terminal } else { style.bg }
-			if style.inverse {
-				fg, bg = bg, fg
-			}
-			if style.dim {
-				fg = mix(fg, bg)
-			}
+			fg, bg := app.theme.screen.cell(style)
 			place := ui.rect(left + f64(start) * app.cell_w, y, f64(x - start) * app.cell_w, line_h)
-			if bg != color_terminal {
+			if bg != app.theme.screen.back {
 				// Below a selection, which is drawn after it.
 				under.insert(0, ui.view('', place, box(bg, 0), []))
 			}
@@ -518,9 +462,9 @@ fn (app &App) build_screen(pane &Pane, vt &Vt, live bool) []ui.Element {
 	if vt.cursor_visible && row >= 0 && row < rows {
 		place := ui.rect(left + f64(vt.cur.x) * app.cell_w, 6 + f64(row) * line_h, app.cell_w, line_h)
 		under << ui.view('', place, ui.BoxStyle{
-			bg:            0x8b95a7
+			bg:            app.theme.screen.cursor
 			transparent:   !live
-			border_color:  0x8b95a7
+			border_color:  app.theme.screen.cursor
 			border_left:   1
 			border_top:    1
 			border_right:  1
@@ -532,7 +476,7 @@ fn (app &App) build_screen(pane &Pane, vt &Vt, live bool) []ui.Element {
 }
 
 // build_scrollbar shows where in the history the window is.
-fn build_scrollbar(tab &Tab, vt &Vt, frame ui.Rect) []ui.Element {
+fn (app &App) build_scrollbar(tab &Tab, vt &Vt, frame ui.Rect) []ui.Element {
 	total := vt.base + vt.rows
 	if vt.base == 0 {
 		return []
@@ -541,12 +485,8 @@ fn build_scrollbar(tab &Tab, vt &Vt, frame ui.Rect) []ui.Element {
 	height := clamp_f(frame.height * vt.rows / total, 24, frame.height)
 	y := (frame.height - height) * f64(first) / f64(vt.base)
 	return [
-		ui.view('', ui.rect(frame.x, frame.y + y, frame.width, height), box(0x4a5261, 2), []),
+		ui.view('', ui.rect(frame.x, frame.y + y, frame.width, height), box(app.theme.screen.scrollbar, 2), []),
 	]
-}
-
-fn mix(a u32, b u32) u32 {
-	return ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f)
 }
 
 fn clamp_f(v f64, low f64, high f64) f64 {

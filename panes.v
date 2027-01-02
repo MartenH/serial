@@ -330,5 +330,6 @@ fn divide(shares []f64, total f64, least f64) []f64 {
 }
 
 fn tab_width(pane_width f64, tabs int) f64 {
-	return clamp_f((pane_width - 2 * tab_margin - 60) / f64(tabs), 60, 210)
+	// Behind the tabs are the buttons: new, side by side, settings.
+	return clamp_f((pane_width - 2 * tab_margin - 94) / f64(tabs), 60, 210)
 }

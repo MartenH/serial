@@ -40,6 +40,13 @@ fn test_hand_edited_file() {
 		flow: 'rtscts'
 	}
 	assert config.width == min_width
+	assert config.theme == 'mixed' && config.font_size == 14
+	os.write_file(test_file, '{"theme": "pink", "font_size": 500}')!
+	assert load_config(test_file).theme == 'mixed'
+	assert load_config(test_file).font_size == max_font
+	remember_look(test_file, 'dark', 11)!
+	assert load_config(test_file).theme == 'dark'
+	assert load_config(test_file).font_size == 11
 	os.write_file(test_file, 'not json')!
 	assert load_config(test_file) == Config{}
 	assert os.read_file(test_file + '.broken')! == 'not json'

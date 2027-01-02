@@ -79,7 +79,7 @@ fn test_shell_line_editing() {
 fn test_styles() {
 	mut t := screen(40, 3, '\x1b[1;31mE\x1b[0m\x1b[38;5;196mx\x1b[48;2;1;2;3my\x1b[7;39;49mz')
 	cells := t.lines[0].cells
-	assert cells[0].style.bold && cells[0].style.fg == palette[1]
+	assert cells[0].style.bold && cells[0].style.fg == numbered | 1
 	assert cells[1].style.fg == 0xff0000 && !cells[1].style.bold
 	assert cells[2].style.bg == 0x010203
 	assert cells[3].style.inverse && cells[3].style.fg == default_color
