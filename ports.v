@@ -43,6 +43,32 @@ fn (p PortInfo) details() string {
 	return text
 }
 
+// ports_now finds devices among the ports there are now, where they may have another port
+// name. A device that is not there keeps the port it had. Some devices of the same kind also
+// have the same serial number: each is then the one with the port name it had, if it is there.
+fn ports_now(devices []PortInfo, ports []PortInfo) []PortInfo {
+	mut found := devices.clone()
+	mut left := ports.clone()
+	mut moved := []int{}
+	for i, device in devices {
+		at := left.map(it.path == device.path && it.key() == device.key()).index(true)
+		if at >= 0 {
+			found[i] = left[at]
+			left.delete(at)
+		} else {
+			moved << i
+		}
+	}
+	for i in moved {
+		at := left.map(it.key()).index(devices[i].key())
+		if at >= 0 {
+			found[i] = left[at]
+			left.delete(at)
+		}
+	}
+	return found
+}
+
 // sort_ports puts the USB ports first and COM10 after COM9.
 fn sort_ports(mut ports []PortInfo) {
 	ports.sort_with_compare(fn (a &PortInfo, b &PortInfo) int {

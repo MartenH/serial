@@ -3,6 +3,7 @@ module main
 import gg
 import math
 import os
+import os.filelock
 import time
 import ui
 
@@ -12,7 +13,8 @@ $if windows && !ui_custom_rendering ? {
 
 const usage = 'usage: serial_terminal [port [baud rate]] ...
 
-Without arguments it opens the USB serial port, or shows the list when there are several.
+Without arguments it opens what was open the last time. When none of that is there, it opens
+the USB serial port, or shows the list when there are several.
 
 examples:
   serial_terminal COM5
@@ -32,7 +34,7 @@ mut:
 	head      Pos
 	selected  bool
 	selecting bool
-	problem   string
+	more      bool // the toolbar shows all settings, not only the baud rate
 }
 
 struct Request {
@@ -43,21 +45,30 @@ struct Request {
 @[heap]
 struct App {
 mut:
-	tabs    []&Tab
-	active  int
-	next_id int = 1
-	ports   []PortInfo
-	config  Config
-	file    string
-	notice  string
-	// The place of the terminal in the window and the size of a character.
-	area       ui.Rect
-	cell_w     f64
-	font_size  f64 = 14
+	panes      []&Pane
+	focus      int // the pane that gets what is typed
+	width      f64
+	drag       Drag
+	next_id    int = 1
+	ports      []PortInfo
+	config     Config
+	file       string
+	notice     string
+	cell_w     f64 // the width of a character
+	theme      Theme
+	menu       Menu
+	panel_open bool // the settings of the program
+	panel      ui.Rect
 	wheel      f64
+	zoom       bool // Ctrl is down while the wheel turns
+	mouse_x    f64
+	mouse_y    f64
 	last_click i64
 	last_pos   Pos
 	requests   []Request
+	// first is true for the first window of the program. The others neither open nor save what
+	// was open the last time: the ports are already in use by the first one.
+	first bool
 }
 
 fn main() {
@@ -66,12 +77,17 @@ fn main() {
 		exit(if err.msg() == '' { 0 } else { 1 })
 	}
 	file := config_path()
+	os.mkdir_all(os.dir(file)) or {}
+	mut running := filelock.new(os.join_path(os.dir(file), 'running'))
 	mut app := &App{
 		config:   load_config(file)
 		file:     file
 		requests: requests
 		ports:    list_ports()
+		panes:    [&Pane{}]
+		first:    running.try_acquire()
 	}
+	app.theme = theme_of(app.config.theme)
 	app.new_tab()
 	ui.on_window_ready(fn [mut app] (_ voidptr) {
 		app.start()
@@ -87,9 +103,10 @@ fn main() {
 		height:       app.config.height
 		min_width:    min_width
 		min_height:   min_height
-		sample_count: 1
+		sample_count: 4
 		refresh:      .manual
 	}, app.build, app.event)
+	running.release()
 }
 
 fn parse_args(args []string) ![]Request {
@@ -130,6 +147,8 @@ fn parse_args(args []string) ![]Request {
 
 // start runs once, when there is a window.
 fn (mut app App) start() {
+	set_window_icon()
+	set_title_bar(app.theme.dark)
 	if app.requests.len > 0 {
 		for i, request in app.requests {
 			if i > 0 {
@@ -137,7 +156,7 @@ fn (mut app App) start() {
 			}
 			app.open(request.port, request.baud)
 		}
-	} else {
+	} else if app.first && !app.restore() {
 		// With one USB port there is nothing to choose.
 		usb := app.ports.filter(it.usb)
 		if usb.len == 1 {
@@ -147,11 +166,15 @@ fn (mut app App) start() {
 	spawn app.watch_ports(ui.ui_dispatcher(), app.ports.clone())
 }
 
+fn C.sapp_wake()
+
 // watch_ports notices devices being plugged in and unplugged.
 fn (mut app App) watch_ports(window ui.UiDispatcher, first []PortInfo) {
 	mut known := first.clone()
 	for {
-		time.sleep(700 * time.millisecond)
+		time.sleep(500 * time.millisecond)
+		// Under X11 a window where nothing happens does not notice that it was closed.
+		C.sapp_wake()
 		ports := list_ports()
 		if ports == known {
 			continue
@@ -159,7 +182,7 @@ fn (mut app App) watch_ports(window ui.UiDispatcher, first []PortInfo) {
 		known = ports.clone()
 		if !window.post(fn [mut app, ports] () {
 			app.ports = ports
-			for mut tab in app.tabs {
+			for mut tab in app.all_tabs() {
 				if !isnil(tab.session) {
 					tab.session.ports_changed(ports)
 				}
@@ -171,7 +194,8 @@ fn (mut app App) watch_ports(window ui.UiDispatcher, first []PortInfo) {
 }
 
 fn (mut app App) stop() {
-	for mut tab in app.tabs {
+	app.remember_panes()
+	for mut tab in app.all_tabs() {
 		if !isnil(tab.session) {
 			tab.session.close()
 		}
@@ -188,38 +212,23 @@ fn (mut app App) stop() {
 }
 
 fn (mut app App) new_tab() {
-	app.tabs << &Tab{
+	mut pane := app.pane()
+	pane.tabs << &Tab{
 		id: app.next_id
 	}
 	app.next_id++
-	app.active = app.tabs.len - 1
+	pane.active = pane.tabs.len - 1
 }
 
-fn (mut app App) close_tab(index int) {
-	if index < 0 || index >= app.tabs.len {
-		return
-	}
-	if !isnil(app.tabs[index].session) {
-		app.tabs[index].session.close()
-	}
-	app.tabs.delete(index)
-	if app.active > index || app.active >= app.tabs.len {
-		app.active--
-	}
-	if app.tabs.len == 0 {
-		app.new_tab()
-	}
-}
-
-// tab_of returns the tab in which a port is open, or -1.
+// tab_of returns the id of the tab in which a port is open, or -1.
 fn (app &App) tab_of(port PortInfo) int {
-	for i, tab in app.tabs {
+	for tab in app.all_tabs() {
 		if isnil(tab.session) {
 			continue
 		}
 		mut session := tab.session
 		if session.port_now().path == port.path {
-			return i
+			return tab.id
 		}
 	}
 	return -1
@@ -228,16 +237,16 @@ fn (app &App) tab_of(port PortInfo) int {
 // open turns the active tab into a terminal on a port, with the settings the port had the
 // last time.
 fn (mut app App) open(port PortInfo, baud int) {
-	at := app.tab_of(port)
-	if at >= 0 {
-		app.active = at
+	id := app.tab_of(port)
+	if id >= 0 {
+		app.show(id)
 		return
 	}
 	mut settings := app.config.settings_for(port.key())
 	if baud > 0 {
 		settings.baud = baud
 	}
-	mut tab := app.tabs[app.active]
+	mut tab := app.tab()
 	tab.session = start_session(port, settings, ui.request_refresh)
 	app.remember(port, settings)
 }
@@ -251,69 +260,181 @@ fn (mut app App) remember(port PortInfo, settings PortSettings) {
 	}
 }
 
-// change applies a change of the settings of the active terminal and saves them.
-fn (mut app App) change(settings PortSettings) {
-	mut session := app.tabs[app.active].session
+// change applies a change of the settings of a terminal and saves them.
+fn (mut app App) change(mut session Session, settings PortSettings) {
 	session.set_settings(settings)
 	app.remember(session.port_now(), settings)
 }
 
-// event receives the clicks on the controls. Their names are in view.v.
+// restore opens what was open the last time, and returns false when it did not. When none of
+// those devices is plugged in but others are, they are what the user wants now.
+fn (mut app App) restore() bool {
+	saved := app.config.panes
+	if saved.len == 0 {
+		return false
+	}
+	here := app.ports.map(it.key())
+	if app.ports.any(it.usb) && !saved.any(it.ports.any(it.key() in here)) {
+		return false
+	}
+	mut ports := []PortInfo{}
+	for pane in saved {
+		ports << pane.ports
+	}
+	ports = ports_now(ports, app.ports)
+	app.panes = []&Pane{}
+	for pane in saved {
+		mut tabs := []&Tab{}
+		for _ in pane.ports {
+			port := ports.first()
+			ports.delete(0)
+			tabs << &Tab{
+				id:      app.next_id
+				session: start_session(port, app.config.settings_for(port.key()), ui.request_refresh)
+			}
+			app.next_id++
+		}
+		app.panes << &Pane{
+			tabs:   tabs
+			active: pane.active
+			share:  pane.share
+		}
+	}
+	app.focus = app.config.focus
+	return true
+}
+
+// remember_panes saves what is open, if that changed.
+fn (mut app App) remember_panes() {
+	if !app.first {
+		return
+	}
+	mut panes := []SavedPane{}
+	mut focus := 0
+	for i, pane in app.panes {
+		mut saved := SavedPane{
+			share: pane.share
+		}
+		for j, tab in pane.tabs {
+			if j == pane.active {
+				saved.active = imax(saved.ports.len - if isnil(tab.session) { 1 } else { 0 }, 0)
+			}
+			if !isnil(tab.session) {
+				mut session := tab.session
+				saved.ports << session.port_now()
+			}
+		}
+		if i == app.focus {
+			focus = panes.len
+		}
+		if saved.ports.len > 0 {
+			panes << saved
+		}
+	}
+	focus = imin(focus, imax(panes.len - 1, 0))
+	if panes == app.config.panes && focus == app.config.focus {
+		return
+	}
+	app.config.panes = panes
+	app.config.focus = focus
+	remember_panes(app.file, panes, focus) or {
+		app.notice = 'The open terminals could not be saved: ${err}'
+	}
+}
+
+// event receives the clicks on the controls. Their names are in view.v: most have the id of
+// their tab at the end, and `port` has it before the port.
 fn (mut app App) event(name string) {
 	if pointer := ui.parse_pointer_event(name) {
-		if pointer.action == 'terminal' {
-			app.select_text(pointer.phase, pointer.x, pointer.y)
+		id := pointer.action.all_after(':').int()
+		match pointer.action.all_before(':') {
+			'terminal' { app.select_text(id, pointer.phase, pointer.x, pointer.y) }
+			'tab' { app.drag_tab(id, pointer.phase, pointer.x, pointer.y) }
+			'line' { app.resize_panes(id, pointer.x) }
+			'pick' {
+				if pointer.phase == 'enter' && !app.menu.by_key {
+					app.menu.chosen = id
+				}
+			}
+			else {}
+		}
+		if pointer.phase == 'up' {
+			app.remember_panes()
 		}
 		return
 	}
-	if name == 'new' {
-		app.new_tab()
+	defer { app.remember_panes() }
+	id := name.all_after(':').int()
+	action := name.all_before(':')
+	if action in ['new', 'split'] {
+		if id >= 0 && id < app.panes.len {
+			app.focus = id
+			if action == 'new' {
+				app.new_tab()
+			} else {
+				app.split_pane()
+			}
+		}
 		return
 	}
-	if name.starts_with('tab:') {
-		app.active = iclamp(app.index_of(name.all_after(':').int()), 0, app.tabs.len - 1)
+	size := app.config.font_size
+	match action {
+		'pick' {
+			app.pick(id)
+			return
+		}
+		'theme', 'baud', 'frame', 'flow', 'enter' {
+			app.menu = Menu{
+				id: if app.menu.id == name { '' } else { name }
+			}
+			return
+		}
+		'settings' {
+			app.panel_open = !app.panel_open
+			return
+		}
+		'smaller' {
+			app.look(app.config.theme, size - 1)
+			return
+		}
+		'larger' {
+			app.look(app.config.theme, size + 1)
+			return
+		}
+		else {}
+	}
+	pane, index := app.find(id)
+	if pane < 0 {
 		return
 	}
-	if name.starts_with('close:') {
-		app.close_tab(app.index_of(name.all_after(':').int()))
+	if action == 'close' {
+		app.close_tab(id)
 		return
 	}
-	if name.starts_with('port:') {
-		path := name.all_after(':')
+	if action == 'port' {
+		path := name.all_after(':').all_after(':')
 		for port in app.ports {
 			if port.path == path {
+				app.show(id)
 				app.open(port, 0)
 				return
 			}
 		}
 		return
 	}
-	mut tab := app.tabs[app.active]
+	mut tab := app.panes[pane].tabs[index]
 	if isnil(tab.session) {
 		return
 	}
 	mut session := tab.session
 	mut settings := session.settings
-	match name {
-		'baud' {
-			settings.baud = ui.text('baud').int()
-			app.change(settings)
-		}
-		'frame' {
-			settings.set_frame(ui.text('frame'))
-			app.change(settings)
-		}
-		'flow' {
-			settings.flow = flow_ids[imax(flow_titles.index(ui.text('flow')), 0)]
-			app.change(settings)
-		}
-		'enter' {
-			settings.enter = enter_ids[imax(enter_titles.index(ui.text('enter')), 0)]
-			app.change(settings)
-		}
+	match action {
 		'echo' {
 			settings.echo = !settings.echo
-			app.change(settings)
+			app.change(mut session, settings)
+		}
+		'more' {
+			tab.more = !tab.more
 		}
 		'clear' {
 			session.lock.lock()
@@ -336,20 +457,22 @@ fn (mut app App) event(name string) {
 	}
 }
 
-fn (app &App) index_of(id int) int {
-	for i, tab in app.tabs {
-		if tab.id == id {
-			return i
-		}
-	}
-	return -1
-}
-
 // filter_event sees the events of the window first. It takes the typed characters: the
 // window has no text fields, so they are always for the terminal.
 fn (mut app App) filter_event(e &gg.Event) bool {
+	if e.typ == .mouse_scroll {
+		app.mouse_x = e.mouse_x
+		app.mouse_y = e.mouse_y
+		app.zoom = e.modifiers & u32(gg.Modifier.ctrl) != 0
+	}
+	if e.typ in [.mouse_move, .mouse_scroll] {
+		app.menu.by_key = false
+	}
 	if e.typ != .char {
 		return false
+	}
+	if app.menu.id != '' {
+		return true
 	}
 	ctrl := e.modifiers & u32(gg.Modifier.ctrl) != 0
 	alt := e.modifiers & u32(gg.Modifier.alt) != 0
@@ -362,7 +485,7 @@ fn (mut app App) filter_event(e &gg.Event) bool {
 }
 
 fn (mut app App) type_text(data []u8) {
-	mut tab := app.tabs[app.active]
+	mut tab := app.tab()
 	if isnil(tab.session) {
 		return
 	}
@@ -372,11 +495,27 @@ fn (mut app App) type_text(data []u8) {
 }
 
 fn (mut app App) key(e ui.KeyEvent) {
-	mut tab := app.tabs[app.active]
+	if app.drag.moving && e.code == .escape {
+		app.drag = Drag{}
+		ui.consume_key()
+		return
+	}
+	if app.menu.id != '' {
+		app.menu_key(e.code)
+		ui.consume_key()
+		return
+	}
+	if app.panel_open && e.code == .escape {
+		app.panel_open = false
+		ui.consume_key()
+		return
+	}
+	mut tab := app.tab()
 	if e.ctrl && !e.alt {
 		if e.code == .tab {
-			step := if e.shift { app.tabs.len - 1 } else { 1 }
-			app.active = (app.active + step) % app.tabs.len
+			ids := app.all_tabs().map(it.id)
+			step := if e.shift { ids.len - 1 } else { 1 }
+			app.show(ids[(ids.index(tab.id) + step) % ids.len])
 			ui.consume_key()
 			return
 		}
@@ -386,7 +525,14 @@ fn (mut app App) key(e ui.KeyEvent) {
 			return
 		}
 		if e.shift && e.code == .w {
-			app.close_tab(app.active)
+			app.close_tab(tab.id)
+			app.remember_panes()
+			ui.consume_key()
+			return
+		}
+		if e.shift && e.code == .d {
+			app.split_pane()
+			app.remember_panes()
 			ui.consume_key()
 			return
 		}
@@ -413,15 +559,15 @@ fn (mut app App) key(e ui.KeyEvent) {
 	if e.shift {
 		match e.code {
 			.page_up {
-				app.scroll_by(-(app.rows() - 1))
+				app.scroll_by(app.pane(), -(app.rows(app.pane()) - 1))
 				return
 			}
 			.page_down {
-				app.scroll_by(app.rows() - 1)
+				app.scroll_by(app.pane(), app.rows(app.pane()) - 1)
 				return
 			}
 			.home {
-				app.scroll_by(-(max_history + 2 * history_slack))
+				app.scroll_by(app.pane(), -(max_history + 2 * history_slack))
 				return
 			}
 			.end {
@@ -496,7 +642,7 @@ fn key_bytes(code ui.KeyCode, app_cursor bool) []u8 {
 }
 
 fn (mut app App) copy() {
-	mut tab := app.tabs[app.active]
+	mut tab := app.tab()
 	if isnil(tab.session) || !tab.selected {
 		return
 	}
@@ -511,7 +657,7 @@ fn (mut app App) copy() {
 }
 
 fn (mut app App) paste() {
-	tab := app.tabs[app.active]
+	tab := app.tab()
 	text := ui.clipboard_text() or { return }
 	if isnil(tab.session) || text == '' {
 		return
@@ -542,14 +688,14 @@ fn paste_bytes(text string, enter []u8) []u8 {
 	return out
 }
 
-fn (app &App) rows() int {
-	return imax(int(app.area.height / app.line_h()), 1)
+fn (app &App) rows(pane &Pane) int {
+	return imax(int(pane.area.height / app.line_h()), 1)
 }
 
 // line_h is the height of a line of text. When Windows scales the window, by 150 % say, it
 // is a whole number of pixels too, or the lines would be unevenly apart.
 fn (app &App) line_h() f64 {
-	height := math.ceil(app.font_size * 1.3)
+	height := math.ceil(app.config.font_size * 1.3)
 	scale := ui.scale()
 	for more in 0 .. 4 {
 		pixels := (height + more) * scale
@@ -562,8 +708,8 @@ fn (app &App) line_h() f64 {
 
 // scroll_by moves through the history. Reaching the end makes the terminal follow the
 // text again.
-fn (mut app App) scroll_by(lines int) {
-	mut tab := app.tabs[app.active]
+fn (app &App) scroll_by(pane &Pane, lines int) {
+	mut tab := pane.tabs[pane.active]
 	if isnil(tab.session) {
 		return
 	}
@@ -576,45 +722,87 @@ fn (mut app App) scroll_by(lines int) {
 }
 
 fn (mut app App) wheel_moved(_ f64, dy f64) {
+	if app.menu.id != '' {
+		return // the list scrolls by itself
+	}
+	if app.zoom {
+		// One notch of a wheel is 4 on Windows and 1 elsewhere.
+		app.wheel += if os.user_os() == 'windows' { dy / 4 } else { dy }
+		steps := int(app.wheel)
+		app.wheel -= steps
+		app.look(app.config.theme, app.config.font_size + steps)
+		return
+	}
 	app.wheel += dy * 3
 	lines := int(app.wheel)
 	app.wheel -= lines
-	if lines != 0 {
-		app.scroll_by(-lines)
+	for pane in app.panes {
+		if lines != 0 && inside(pane.area, app.mouse_x, app.mouse_y) {
+			app.scroll_by(pane, -lines)
+		}
 	}
 }
 
-// mouse_button makes the right button copy what is selected, or paste.
+// mouse_button brings the pane under the mouse into use, before the press reaches what is
+// there. The right button copies what is selected, or pastes.
 fn (mut app App) mouse_button(button int, down bool, x f64, y f64) {
-	area := app.area
-	if button != 1 || !down || x < area.x || y < area.y || x > area.x + area.width
-		|| y > area.y + area.height {
+	if !down {
 		return
 	}
-	if app.tabs[app.active].selected {
-		app.copy()
-	} else {
-		app.paste()
+	if app.menu.id != '' {
+		if inside(app.menu.list, x, y) || inside(app.menu.frame, x, y) {
+			return
+		}
+		app.menu = Menu{}
 	}
+	if app.panel_open {
+		// The button above the panel closes it by itself.
+		if inside(app.panel, x, y) || (y < tabs_height && x > app.width - 36) {
+			return
+		}
+		app.panel_open = false
+	}
+	for i, pane in app.panes {
+		if inside(pane.frame, x, y) {
+			app.focus = i
+			if button == 1 && inside(pane.area, x, y) {
+				if app.tab().selected {
+					app.copy()
+				} else {
+					app.paste()
+				}
+			}
+			return
+		}
+	}
+}
+
+fn inside(area ui.Rect, x f64, y f64) bool {
+	return x >= area.x && y >= area.y && x <= area.x + area.width && y <= area.y + area.height
 }
 
 // pos_at returns the place in the text at a point of the window.
-fn (app &App) pos_at(x f64, y f64, first int) Pos {
-	row := int((y - app.area.y) / app.line_h())
-	col := int((x - app.area.x) / app.cell_w + 0.3)
-	return Pos{first + iclamp(row, 0, app.rows() - 1), imax(col, 0)}
+fn (app &App) pos_at(pane &Pane, x f64, y f64, first int) Pos {
+	row := int((y - pane.area.y) / app.line_h())
+	col := int((x - pane.area.x) / app.cell_w + 0.3)
+	return Pos{first + iclamp(row, 0, app.rows(pane) - 1), imax(col, 0)}
 }
 
-fn (mut app App) select_text(phase string, x f64, y f64) {
-	mut tab := app.tabs[app.active]
-	if isnil(tab.session) || app.cell_w <= 0 {
+fn (mut app App) select_text(id int, phase string, x f64, y f64) {
+	i, j := app.find(id)
+	if i < 0 || app.cell_w <= 0 {
+		return
+	}
+	pane := app.panes[i]
+	mut tab := pane.tabs[j]
+	if isnil(tab.session) {
 		return
 	}
 	tab.session.lock.lock()
 	defer { tab.session.lock.unlock() }
 	vt := &tab.session.vt
 	first := if tab.top < 0 { vt.dropped + vt.base } else { tab.top }
-	pos := app.pos_at(x, y, first)
+	pos := app.pos_at(pane, x, y, first)
 	match phase {
 		'down' {
 			now := time.ticks()

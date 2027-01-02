@@ -3,7 +3,7 @@ module main
 import json2
 import os
 
-// settings.v keeps the settings of every port that was used, in one JSON file.
+// settings.v keeps the settings of every port that was used, and what was open, in one JSON file.
 
 // PortSettings has the usual settings of a USB serial port as its defaults.
 struct PortSettings {
@@ -17,10 +17,23 @@ mut:
 	echo      bool // show what is typed, for devices that do not send it back
 }
 
+// SavedPane is a pane with the ports that are open in its tabs.
+struct SavedPane {
+mut:
+	share  f64 = 1
+	active int
+	ports  []PortInfo
+}
+
 struct Config {
 mut:
-	width  int = 960
-	height int = 620
+	width     int    = 960
+	height    int    = 620
+	theme     string = 'mixed' // light, dark or mixed: light with a dark terminal
+	font_size int    = 14    // of the text in the terminals
+	// panes is what was open the last time, and focus the pane that was in use.
+	panes []SavedPane
+	focus int
 	// last is what a port that was never used before starts with.
 	last  PortSettings
 	ports map[string]PortSettings
@@ -44,6 +57,33 @@ fn (mut s PortSettings) set_frame(frame string) {
 		s.parity = frame[1..2]
 		s.stop_bits = int(frame[2] - `0`)
 	}
+}
+
+// unusual lists the settings, other than the baud rate, that are not the usual ones.
+fn (s PortSettings) unusual() []string {
+	usual := PortSettings{}
+	mut out := []string{}
+	if s.frame() != usual.frame() {
+		out << s.frame()
+	}
+	if s.flow != usual.flow {
+		out << s.flow_title()
+	}
+	if s.enter != usual.enter {
+		out << s.enter_title()
+	}
+	if s.echo {
+		out << 'Echo'
+	}
+	return out
+}
+
+fn (s PortSettings) flow_title() string {
+	return flow_titles[imax(flow_ids.index(s.flow), 0)]
+}
+
+fn (s PortSettings) enter_title() string {
+	return enter_titles[imax(enter_ids.index(s.enter), 0)]
 }
 
 fn (s PortSettings) enter_bytes() []u8 {
@@ -86,6 +126,23 @@ fn load_config(path string) Config {
 	for key, settings in config.ports {
 		config.ports[key] = settings.valid()
 	}
+	mut panes := []SavedPane{}
+	for pane in config.panes {
+		ports := pane.ports.filter(it.path != '')
+		if ports.len > 0 {
+			panes << SavedPane{
+				share:  if pane.share > 0 { pane.share } else { 1 }
+				active: iclamp(pane.active, 0, ports.len - 1)
+				ports:  ports
+			}
+		}
+	}
+	config.panes = panes
+	config.focus = iclamp(config.focus, 0, imax(panes.len - 1, 0))
+	if config.theme !in theme_ids {
+		config.theme = Config{}.theme
+	}
+	config.font_size = iclamp(config.font_size, min_font, max_font)
 	config.width = iclamp(config.width, min_width, 8000)
 	config.height = iclamp(config.height, min_height, 8000)
 	return config
@@ -110,5 +167,21 @@ fn remember_port(path string, key string, settings PortSettings) ! {
 	mut config := load_config(path)
 	config.ports[key] = settings
 	config.last = settings
+	save_config(path, config)!
+}
+
+// remember_panes saves what is open.
+fn remember_panes(path string, panes []SavedPane, focus int) ! {
+	mut config := load_config(path)
+	config.panes = panes
+	config.focus = focus
+	save_config(path, config)!
+}
+
+// remember_look saves the theme and the size of the text.
+fn remember_look(path string, theme string, font_size int) ! {
+	mut config := load_config(path)
+	config.theme = theme
+	config.font_size = font_size
 	save_config(path, config)!
 }

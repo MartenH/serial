@@ -40,7 +40,54 @@ fn test_hand_edited_file() {
 		flow: 'rtscts'
 	}
 	assert config.width == min_width
+	assert config.theme == 'mixed' && config.font_size == 14
+	os.write_file(test_file, '{"theme": "pink", "font_size": 500}')!
+	assert load_config(test_file).theme == 'mixed'
+	assert load_config(test_file).font_size == max_font
+	remember_look(test_file, 'dark', 11)!
+	assert load_config(test_file).theme == 'dark'
+	assert load_config(test_file).font_size == 11
 	os.write_file(test_file, 'not json')!
 	assert load_config(test_file) == Config{}
 	assert os.read_file(test_file + '.broken')! == 'not json'
+}
+
+fn test_panes() {
+	usb := PortInfo{
+		path:   'COM6'
+		name:   'COM6'
+		usb:    true
+		vid:    '10C4'
+		pid:    'EA60'
+		serial: '0001'
+	}
+	other := PortInfo{
+		path: 'COM1'
+		name: 'COM1'
+	}
+	panes := [SavedPane{ ports: [other, usb], active: 1, share: 2 }, SavedPane{
+		ports: [PortInfo{ path: 'COM7', name: 'COM7' }]
+	}]
+	remember_panes(test_file, panes, 1)!
+	remember_port(test_file, 'COM1', PortSettings{ baud: 9600 })!
+	config := load_config(test_file)
+	assert config.panes == panes
+	assert config.focus == 1
+	assert config.panes[0].ports[1].key() == usb.key()
+	os.write_file(test_file, '{"focus": 7, "panes": [{"ports": []}, {"active": 5, "share": -1, "ports": [{"path": "COM3", "name": "COM3"}, {}]}]}')!
+	edited := load_config(test_file)
+	assert edited.focus == 0
+	assert edited.panes == [SavedPane{ ports: [PortInfo{ path: 'COM3', name: 'COM3' }] }]
+}
+
+fn test_unusual_settings() {
+	mut settings := PortSettings{
+		baud: 9600
+	}
+	assert settings.unusual() == []
+	settings.set_frame('7E1')
+	settings.flow = 'rtscts'
+	settings.enter = 'lf'
+	settings.echo = true
+	assert settings.unusual() == ['7E1', 'RTS/CTS', 'Enter: LF', 'Echo']
 }

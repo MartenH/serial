@@ -62,3 +62,31 @@ fn test_list_ports_works_here() {
 		assert port.name != '' && port.path != ''
 	}
 }
+
+fn test_ports_now() {
+	port := fn (name string, serial string) PortInfo {
+		return PortInfo{
+			path:   name
+			name:   name
+			usb:    true
+			vid:    '10C4'
+			pid:    'EA60'
+			serial: serial
+		}
+	}
+	names := fn (devices []PortInfo, ports []PortInfo) []string {
+		return ports_now(devices, ports).map(it.name)
+	}
+	a, b := port('COM6', 'A'), port('COM7', 'B')
+	assert names([a, b], [b, a]) == ['COM6', 'COM7']
+	assert names([a, b], [port('COM9', 'A')]) == ['COM9', 'COM7']
+	assert names([a, b], [port('COM7', 'A'), port('COM6', 'B')]) == ['COM7', 'COM6']
+	// Two adapters with the same serial number.
+	c, d := port('COM6', '0001'), port('COM7', '0001')
+	assert names([c, d], [c, d]) == ['COM6', 'COM7']
+	assert names([d, c], [c, d]) == ['COM7', 'COM6']
+	assert names([c, d], [d, port('COM8', '0001')]) == ['COM8', 'COM7']
+	assert names([c, d], [d]) == ['COM6', 'COM7']
+	// Without a serial number, the port name is all there is.
+	assert names([port('COM6', '')], [port('COM8', '')]) == ['COM6']
+}

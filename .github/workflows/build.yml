@@ -1,0 +1,180 @@
+# Tests the serial terminal and builds it for Windows and Linux. The programs are under
+# "Artifacts" on the page of each run.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The versions in README.md: change them there too.
+  V_COMMIT: a9c119a22676dc2a9994c3d84cba1f9eaf250754
+  UI_COMMIT: ff934e46656379ee41b37729865597fbbf00c8fe
+  # V in C (github.com/vlang/vc), the newest one from before V_COMMIT: it builds V.
+  VC_COMMIT: 64d58141a332dae2fc35117b5a24e36771f65066
+  MESA: 26.2.6
+  MESA_SHA256: da0f71d9181b672c1918f3c342f11118c687f6059a46b16502845160733cc388
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: git make mingw-w64-ucrt-x86_64-gcc
+
+      - name: Find the folders
+        id: dirs
+        run: |
+          echo "v=$(cygpath -m "$RUNNER_TEMP")/vlang" >> "$GITHUB_OUTPUT"
+          echo "ui=$(cygpath -m "$USERPROFILE")/.vmodules/ui" >> "$GITHUB_OUTPUT"
+
+      - name: Restore V
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.dirs.outputs.v }}
+          key: v-windows-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
+
+      - name: Build V
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: .github/install_v.sh '${{ steps.dirs.outputs.v }}'
+
+      - name: Save V
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.dirs.outputs.v }}
+          key: v-windows-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
+
+      - name: Patch V, see gg-text.patch
+        run: git -C '${{ steps.dirs.outputs.v }}' apply "$(cygpath -m "$PWD")/gg-text.patch"
+
+      - name: Get vlang/ui
+        run: |
+          git clone -q https://github.com/vlang/ui '${{ steps.dirs.outputs.ui }}'
+          git -C '${{ steps.dirs.outputs.ui }}' checkout -q "$UI_COMMIT"
+
+      - name: Test
+        run: '"${{ steps.dirs.outputs.v }}/v" -cc gcc -d ui_custom_rendering test .'
+
+      - name: Build
+        run: |
+          '${{ steps.dirs.outputs.v }}/v' -prod -cc gcc -d ui_custom_rendering \
+            -subsystem windows -icon icon.ico -o serial_terminal.exe .
+          ls -l serial_terminal.exe
+
+      - name: Check that it needs no DLL from MSYS2
+        run: |
+          objdump -p serial_terminal.exe | grep 'DLL Name' | sort
+          for dll in $(objdump -p serial_terminal.exe | sed -n 's/.*DLL Name: //p'); do
+            if [ -e "/ucrt64/bin/$dll" ]; then
+              echo "::error::serial_terminal.exe needs $dll, which Windows does not have"
+              exit 1
+            fi
+          done
+
+      # GitHub's machines have no graphics card, and the OpenGL 1.1 of Windows itself is too
+      # old: Mesa draws in software. It is only for this check, not in the artifact.
+      - name: Get Mesa for the next step
+        shell: pwsh
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA/mesa3d-$env:MESA-release-mingw.7z"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\mesa.7z"
+          if ((Get-FileHash "$env:RUNNER_TEMP\mesa.7z").Hash -ne $env:MESA_SHA256) { throw 'not the expected file' }
+          7z e "$env:RUNNER_TEMP\mesa.7z" "-o$env:RUNNER_TEMP\start" 'x64/*.dll' | Out-Null
+          if (-not (Test-Path "$env:RUNNER_TEMP\start\opengl32.dll")) { throw 'no opengl32.dll in it' }
+          Copy-Item serial_terminal.exe "$env:RUNNER_TEMP\start"
+
+      - name: Check that it starts and closes
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          $p = Start-Process "$env:RUNNER_TEMP\start\serial_terminal.exe" -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "it ended at once, with exit code $($p.ExitCode)" }
+          $p.Refresh()
+          Write-Output "Window: '$($p.MainWindowTitle)'"
+          # False without a window, and also while an error message is in front of it.
+          if (-not $p.CloseMainWindow()) { throw 'its window cannot be closed' }
+          if (-not $p.WaitForExit(10000)) { $p.Kill(); throw 'it did not close' }
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: serial_terminal.exe
+          archive: false
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the system packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential libgl-dev libegl-dev libx11-dev \
+            libxi-dev libxcursor-dev libxrandr-dev libwayland-dev libxkbcommon-dev
+
+      - name: Restore V
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/vlang
+          key: v-linux-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
+
+      - name: Build V
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: .github/install_v.sh ~/vlang
+
+      - name: Save V
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/vlang
+          key: v-linux-${{ env.V_COMMIT }}-${{ env.VC_COMMIT }}
+
+      - name: Patch V, see gg-text.patch
+        run: git -C ~/vlang apply "$PWD/gg-text.patch"
+
+      - name: Get vlang/ui
+        run: |
+          git clone -q https://github.com/vlang/ui ~/.vmodules/ui
+          git -C ~/.vmodules/ui checkout -q "$UI_COMMIT"
+
+      - name: Check the formatting
+        run: ~/vlang/v fmt -verify *.v
+
+      - name: Test
+        run: ~/vlang/v -cc gcc test .
+
+      - name: Build
+        run: ~/vlang/v -prod -cc gcc -o serial_terminal .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: serial_terminal
+          archive: false
+          if-no-files-found: error
